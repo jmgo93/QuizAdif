@@ -1,10 +1,10 @@
 // Service worker: app-shell offline y recordatorios. Sube CACHE al desplegar cambios.
 importScripts('./js/reminder-core.js');
-const CACHE = 'quizmaster-v26';
+const CACHE = 'quizmaster-v27', DOCS = 'quizmaster-docs';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/m3.css',
   './js/app.js', './js/db.js', './js/model.js', './js/quiz.js', './js/ui.js', './js/views.js', './js/visuals.js',
-  './js/packs.js', './js/pack-crypto.js', './js/transfer.js', './js/views-packs.js', './js/profiles.js', './js/analytics.js', './js/ai-study.js', './js/charts.js', './js/views-stats.js', './js/views-ai.js', './js/views-profiles.js', './js/icons.js', './js/exam-config.js', './js/views-exam.js', './js/reminder-core.js', './js/reminders.js', './js/views-settings.js', './js/install.js', './packs/index.json', './vendor/tailwindcss.js', './vendor/roboto-flex.woff2',
+  './js/packs.js', './js/pack-crypto.js', './js/transfer.js', './js/views-packs.js', './js/profiles.js', './js/analytics.js', './js/ai-study.js', './js/charts.js', './js/views-stats.js', './js/views-ai.js', './js/views-profiles.js', './js/icons.js', './js/exam-config.js', './js/views-exam.js', './js/reminder-core.js', './js/reminders.js', './js/views-settings.js', './js/install.js', './js/docs.js', './js/views-docs.js', './js/pdf-text.js', './vendor/pdfjs/pdf.min.mjs', './vendor/pdfjs/pdf.worker.min.mjs', './packs/index.json', './vendor/tailwindcss.js', './vendor/roboto-flex.woff2',
   './icons/favicon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/badge-96.png',
 ];
 
@@ -13,7 +13,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== DOCS).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // La página y su código salen siempre de la misma caché: mezclar versiones rompería la app.
@@ -28,6 +28,8 @@ self.addEventListener('fetch', e => {
     return;
   }
   // Paquetes → network-first: siempre la versión vigente; la copia permite desbloquear sin conexión si ya se descargó.
+  // Los documentos (.bin) los guarda js/docs.js en su propia caché.
+  if (/\/packs\/.+\.bin$/.test(new URL(request.url).pathname)) return;
   if (new URL(request.url).pathname.includes('/packs/')) {
     e.respondWith(fetch(request).then(res => {
       if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(c => c.put(request, copy))); }

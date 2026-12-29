@@ -5,6 +5,7 @@ import { h, esc, btn, bar, toast, card, confirmDialog, icon, iconBtn } from './u
 import { topicVisual } from './visuals.js';
 import { attempts as packAttempts, blockOf, blocks } from './packs.js';
 import { aiNoteHtml, reviewItem } from './views-stats.js';
+import { referenceHtml } from './views-docs.js';
 
 const LETTERS = 'ABCDEFGH';
 const calm = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
@@ -140,9 +141,9 @@ export function startSession(root, queue, opts, onDone) {
     fb.innerHTML = `
       <div class="pop rounded-2xl p-4 ${ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'}">
         <p class="font-semibold flex items-center gap-2 mb-1">${icon(ok ? 'check_circle-fill' : 'cancel', 's')}${ok ? '¡Correcto!' : 'Incorrecto'}</p>
-        ${q.feedback ? `<p class="text-sm leading-relaxed">${esc(q.feedback)}</p>` : `<p class="text-sm opacity-80">${ok ? 'Esta pregunta no tiene explicación.' : 'Esta pregunta no tiene explicación: puedes llevarla a la IA con tu teoría.'}</p>`}
-        ${q.documentId ? `<p class="text-xs mt-3 opacity-80"><b>Fuente:</b> ${esc(q.documentId)}${q.section ? ` · § ${esc(q.section)}` : ''}${q.page ? ` · pág. ${q.page}` : ''}</p>` : ''}
+        ${q.feedback ? `<p class="text-sm leading-relaxed">${esc(q.feedback)}</p>` : q.ref?.page ? '' : `<p class="text-sm opacity-80">${ok ? 'Esta pregunta no tiene explicación.' : 'Esta pregunta no tiene explicación: puedes llevarla a la IA con tu teoría.'}</p>`}
       </div>
+      ${referenceHtml(q)}
       ${aiNoteHtml(q.aiNote)}
       ${ok ? `
       <div class="mt-4">

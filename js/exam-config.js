@@ -1,5 +1,5 @@
 // Exámenes configurables: qué preguntas entran, cómo se reparten y con qué reglas se corrigen.
-import { isDue, mastery, shuffle } from './model.js';
+import { explained, isDue, mastery, shuffle } from './model.js';
 
 export const EXAM_DEFAULTS = {
   name: 'Mi examen', topics: null /* null = todos */, state: 'all', types: [], explained: false,
@@ -40,7 +40,7 @@ export function cleanExam(raw = {}) {
 
 export const examPool = (questions, cfg) => questions.filter(q =>
   (!cfg.topics || cfg.topics.includes(q.topic)) && (!cfg.types.length || cfg.types.includes(q.questionType))
-  && (!cfg.explained || q.feedback || q.aiNote) && STATES[cfg.state][1](q));
+  && (!cfg.explained || explained(q)) && STATES[cfg.state][1](q));
 
 /** Cuántas preguntas salen de cada subtema. `missing`: las que se pidieron y no existen. */
 export function examPlan(questions, cfg) {

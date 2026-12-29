@@ -14,6 +14,8 @@ import { recommendations } from './analytics.js';
 import { myExamsSection } from './views-exam.js';
 import { idleDays } from './reminders.js';
 import { activeProfile } from './profiles.js';
+import { whyDialog } from './views-docs.js';
+import { documentsOf } from './docs.js';
 import { recommendationCard, runAction } from './views-stats.js';
 
 /** Interruptores de las colecciones opcionales del tema (p. ej. el banco anterior de ADIF). */
@@ -78,6 +80,7 @@ export async function home(root, ctx) {
         ${recs.length ? card(`<h2 class="text-lg font-medium">Qué hacer ahora</h2><ul>${recs.map(recommendationCard).join('')}</ul>`) : ''}
         <div class="space-y-4">
           ${card(`<h2 class="text-lg font-medium mb-4">Tu dominio</h2>${masteryBars(s)}${btn('Ver mi progreso', 'data-nav="stats"', 'text', '!px-3 -ml-3 mt-2')}`)}
+          ${documentsOf(packs.active()).length ? tile({ ic: 'library_books', title: 'Documentos', desc: 'Consulta y busca en el temario', attrs: 'data-nav="docs"' }) : ''}
           ${toggles ? card(`<h2 class="text-lg font-medium mb-1">Preguntas del tema</h2>${toggles}`) : ''}
         </div>
       </div>
@@ -113,7 +116,7 @@ export async function study(root, ctx) {
 
   const prefs = await packs.getPref('studyPrefs', { scope: 'all', topic:'ALL', category: 'ALL', questionType:'ALL', limit: 20, shuffleOptions: true });
 
-  const toggles = await collectionToggles(), mine = await myExamsSection(ctx, () => study(root, ctx));
+  const docs = documentsOf(packs.active()).length, toggles = await collectionToggles(), mine = await myExamsSection(ctx, () => study(root, ctx));
   const field = (id, name, hidden = false) => `<div ${hidden ? 'hidden' : ''}><label class="block text-sm font-medium mb-1.5" for="${id}">${name}</label><select id="${id}" class="w-full px-4"></select></div>`;
   root.innerHTML = `
     <div class="fade-in max-w-5xl mx-auto space-y-8">
@@ -134,6 +137,7 @@ export async function study(root, ctx) {
           ${modeCard('new', 'fiber_new', 'Preguntas nuevas', 'Lo que aún no has visto.')}
           ${modeCard('bookmarked', 'bookmark', 'Marcadas', 'Las que has guardado.')}
         </div></section>
+      ${docs ? `<section><h2 class="text-lg font-medium mb-3">Consultar</h2>${tile({ ic: 'library_books', title: 'Documentos', desc: `${docs} ${docs === 1 ? 'documento' : 'documentos'} del temario, con buscador.`, attrs: 'data-nav="docs"' })}</section>` : ''}
       <section class="card">
         <h2 class="text-lg font-medium">Filtros de práctica</h2>
         <p id="filterSummary" class="text-sm text-variant mb-4" aria-live="polite"><b id="availableCount">${qs.length}</b> preguntas disponibles con estos filtros.</p>
@@ -332,12 +336,14 @@ export async function bank(root, ctx) {
             ${q.hist.seen ? `<span class="px-2 py-0.5 rounded-full bg-white/70 text-variant">${isDue(q) ? 'Toca repasar' : `Repaso ${relTime(q.srs.dueAt)}`}</span>` : ''}
         </div>
         <div class="flex justify-end gap-1 -mb-2 -mr-2">
+          ${q.ref || q.feedback ? iconBtn('lightbulb', 'Por qué es la respuesta', `data-why="${esc(q.id)}"`) : ''}
           ${iconBtn('edit', 'Editar pregunta', `data-edit="${esc(q.id)}"`)}
           ${iconBtn('delete', 'Eliminar pregunta', `data-del="${esc(q.id)}"`)}
         </div>
       </article>`;
     }).join('') + (visibleCount < f.length ? `<div class="pt-3 text-center md:col-span-2 xl:col-span-3">${btn(`Cargar ${Math.min(PAGE_SIZE, f.length-visibleCount)} más`, 'data-more', 'tonal')}</div>` : '');
 
+    list.querySelectorAll('[data-why]').forEach(b => b.onclick = () => whyDialog(qs.find(q => q.id === b.dataset.why)));
     list.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editor(root, ctx, qs.find(q => q.id === b.dataset.edit), false));
     list.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       if (await confirmDialog('¿Eliminar pregunta?', 'También se borra su historial de repaso.', 'Eliminar')) {
@@ -639,6 +645,15 @@ export async function help(root) {
           <div><dt class="font-bold">Progreso</dt><dd class="text-variant">Tu tasa de acierto, tu racha de días, tus exámenes, tu rendimiento por subtema y qué te conviene hacer. Se actualiza en vivo, también si lo tienes abierto en otra pestaña.</dd></div>
           <div><dt class="font-bold">IA</dt><dd class="text-variant"><b>Entender preguntas</b>: exporta tus fallos para que una IA, con tu teoría delante, te explique el porqué. <b>Generar preguntas</b>: fabrica el texto para que te escriba preguntas nuevas.</dd></div>
         </dl>`)}
+
+      ${section('library_books', 'El porqué de cada respuesta', `
+        <p>Al corregir una pregunta verás <b>qué dice el documento</b>, en qué apartado y en qué página. Pulsa <b>Ver en el documento</b> para abrir el PDF por ese punto, con el pasaje resaltado.</p>
+        <ul class="list-disc ml-5 mt-2 space-y-1">
+          <li>También está en la revisión de los exámenes y en el <b>Banco</b>, con el icono de la bombilla.</li>
+          <li>En <b>Estudiar → Documentos</b> tienes el temario completo, con buscador.</li>
+          <li>Si los PDF son restringidos, no están en internet: te darán un archivo <b>.bin</b> con ellos y con las citas. Cárgalo una vez en <b>Documentos</b>; hasta entonces verás solo el apartado y la página. Se guarda cifrado, funciona sin conexión y se borra al bloquear el tema.</li>
+          <li>Si ves <b>Ojo</b>, el documento no coincide con la respuesta marcada: fíate del documento y contrástalo.</li>
+        </ul>`)}
 
       ${section('auto_awesome', 'Cómo conseguir preguntas sin escribirlas', `
         <ol class="list-decimal ml-5 space-y-1">

@@ -1,4 +1,5 @@
 // Panel de estadísticas: se recalcula solo cuando cambian los datos, también desde otra pestaña.
+import { referenceHtml } from './views-docs.js';
 import * as packs from './packs.js';
 import * as A from './analytics.js';
 import { mastery, relTime, streakDays } from './model.js';
@@ -133,4 +134,4 @@ const VERDICT = { coincide: ['✓ Tu teoría respalda la respuesta', 'text-emera
 export const aiNoteHtml = (n) => (n ? `<div class="rounded-2xl bg-indigo-50 p-4 text-sm mt-3"><p class="text-xs font-bold text-indigo-700 mb-1">Explicación de tu IA <span class="font-normal">(contrástala)</span></p><p class="whitespace-pre-line">${esc(n.text)}</p>${n.cite ? `<p class="text-xs mt-2"><b>Cita:</b> ${esc(n.cite)}</p>` : ''}<p class="text-xs font-semibold mt-1 ${VERDICT[n.verdict]?.[1] ?? ''}">${VERDICT[n.verdict]?.[0] ?? ''}</p></div>` : '');
 
 /** Pregunta corregida, para la revisión de un examen. */
-export const reviewItem = (q, l, i) => `<details class="border rounded-2xl p-4 ${l.correct ? 'border-emerald-200' : l.selectedIndex == null ? 'border-slate-300' : 'border-rose-300'}"><summary class="cursor-pointer font-bold text-sm">${i + 1}. ${l.correct ? '✓' : l.selectedIndex == null ? '○' : '✕'} ${esc(q.enunciado)}</summary><div class="mt-3 text-sm space-y-2"><p><b>Tu respuesta:</b> ${l.selectedIndex == null ? 'Sin responder' : esc(q.options[l.selectedIndex])}</p><p><b>Correcta:</b> ${esc(q.options[q.correctIndex])}</p>${q.feedback ? `<p>${esc(q.feedback)}</p>` : ''}${q.documentId ? `<p class="text-xs text-variant"><b>Fuente:</b> ${esc(q.documentId)}${q.section ? ` · § ${esc(q.section)}` : ''}</p>` : ''}${aiNoteHtml(q.aiNote)}</div></details>`;
+export const reviewItem = (q, l, i) => `<details class="border rounded-2xl p-4 ${l.correct ? 'border-emerald-200' : l.selectedIndex == null ? 'border-slate-300' : 'border-rose-300'}"><summary class="cursor-pointer font-bold text-sm">${i + 1}. ${l.correct ? '✓' : l.selectedIndex == null ? '○' : '✕'} ${esc(q.enunciado)}</summary><div class="mt-3 text-sm space-y-2"><p><b>Tu respuesta:</b> ${l.selectedIndex == null ? 'Sin responder' : esc(q.options[l.selectedIndex])}</p><p><b>Correcta:</b> ${esc(q.options[q.correctIndex])}</p>${q.feedback ? `<p>${esc(q.feedback)}</p>` : ''}${referenceHtml(q)}${aiNoteHtml(q.aiNote)}</div></details>`;

@@ -37,7 +37,17 @@ export function validateDiscipline(pack) {
     const have = pack.questions.filter(q => q.scope === block).length;
     if (have < n) errors.push(`simulacro «${exam.name}»: pide ${n} de «${block}» y hay ${have}`);
   }
-  const noFeedback = pack.questions.filter(q => !q.feedback).length;
-  if (noFeedback) warnings.push(`${noFeedback} preguntas sin explicación`);
+  const docs = new Set();
+  for (const d of pack.documents ?? []) {
+    if (!d.id || !d.title || !d.file) { errors.push(`pack.json: cada documento necesita «id», «title» y «file» (${JSON.stringify(d)})`); continue; }
+    if (docs.has(d.id)) errors.push(`pack.json: documento repetido «${d.id}»`); docs.add(d.id);
+    if (/[\\/]/.test(d.file)) errors.push(`pack.json: «file» de «${d.id}» debe ser solo el nombre del PDF`);
+  }
+  const refs = pack.referencias ?? {}, pending = pack.questions.filter(q => docs.has(q.documentId) && !refs[q.id]).length;
+  if (pending) warnings.push(`${pending} preguntas sin referencia al documento: npm run referencias -- ${pack.id}`);
+  const contradicted = pack.questions.filter(q => refs[q.id]?.warn).length;
+  if (contradicted) warnings.push(`${contradicted} respuestas que el documento contradice («warn» en referencias-revisadas.json)`);
+  const noFeedback = pack.questions.filter(q => !q.feedback && !refs[q.id]?.page).length;
+  if (noFeedback) warnings.push(`${noFeedback} preguntas sin explicación ni referencia`);
   return { errors, warnings };
 }

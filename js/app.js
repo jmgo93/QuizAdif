@@ -7,6 +7,7 @@ import * as packs from './packs.js';
 import { stats } from './views-stats.js';
 import { aiView } from './views-ai.js';
 import { paintProfileButton, profilesDialog } from './views-profiles.js';
+import { backFromViewer, bindReferences, docsView } from './views-docs.js';
 import { packsView } from './views-packs.js';
 import { applyAppearance, offerReminders, settingsView } from './views-settings.js';
 import { examBuilder, examWizard } from './views-exam.js';
@@ -16,9 +17,9 @@ import { canPrompt, install, onInstallChange } from './install.js';
 
 const $ = (id) => document.getElementById(id);
 const root = $('app');
-const ROUTES = { home: V.home, study: V.study, wizard: examWizard, exam: examBuilder, bank: V.bank, stats, prompt: aiView, help: V.help, packs: packsView, settings: settingsView };
+const ROUTES = { home: V.home, study: V.study, wizard: examWizard, exam: examBuilder, bank: V.bank, stats, prompt: aiView, help: V.help, packs: packsView, docs: docsView, settings: settingsView };
 const FREE_ROUTES = ['packs', 'help', 'prompt', 'settings']; // no necesitan un tema abierto
-const PARENT = { wizard: 'study', exam: 'study' }; // qué destino se marca en la navegación
+const PARENT = { wizard: 'study', exam: 'study', docs: 'study' }; // qué destino se marca en la navegación
 
 // ---- Estructura ----
 const NAV = [['home', 'Inicio', 'home'], ['study', 'Estudiar', 'school'], ['bank', 'Banco', 'library_books'], ['stats', 'Progreso', 'bar_chart'], ['prompt', 'IA', 'auto_awesome'],
@@ -132,6 +133,7 @@ const markNav = (route) => document.querySelectorAll('[data-nav]').forEach(b => 
   if (b.closest('.nav') && !b.classList.contains('brand') && b.dataset.nav === (PARENT[route] ?? route)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
 });
 
+bindReferences();
 // Navegación global delegada (funciona para botones dentro de vistas).
 document.addEventListener('click', e => {
   if (e.target.closest('[data-legal]')) return openLegal();
@@ -139,6 +141,7 @@ document.addEventListener('click', e => {
   if (b) ctx.go(b.dataset.nav);
 });
 addEventListener('popstate', async () => {
+  if (backFromViewer()) return;
   if (session) {
     if (document.querySelector('dialog[open]')) return history.pushState({ session: true }, '');
     if (!await leaveSession()) return history.pushState({ session: true }, '');

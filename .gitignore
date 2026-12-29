@@ -5,6 +5,8 @@ Recursos/
 # Lo que se publica es packs/*.pack.json, que va cifrado. Haz copia de seguridad de fuentes/.
 fuentes/
 A Incluir/
+# PDF cifrados que se entregan aparte
+*-documentos.bin
 
 # Archivos locales habituales
 .DS_Store
