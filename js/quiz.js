@@ -3,7 +3,8 @@ import * as db from './db.js';
 import { applyResult, shuffle, isDue, mastery, stratifiedSample } from './model.js';
 import { h, esc, btn, toast, card, confirmDialog } from './ui.js';
 import { topicVisual, categoryIcon } from './visuals.js';
-import { blockOf, blocks } from './packs.js';
+import { attempts as packAttempts, blockOf, blocks } from './packs.js';
+import { aiNoteHtml, reviewItem } from './views-stats.js';
 
 const LETTERS = 'ABCDEFGH';
 
@@ -32,6 +33,7 @@ export function buildQueue(questions, { mode, scope = 'all', topic = 'ALL', cate
   if (questionType && questionType !== 'ALL') pool = pool.filter(q => q.questionType === questionType);
   if (mode === 'review') pool = pool.filter(q => isDue(q));
   if (onlyWeak) pool = pool.filter(q => mastery(q).key === 'weak');
+  if (state === 'due') pool = pool.filter(q => q.hist?.seen && isDue(q) && !(q.mistakeDebt > 0));
   if (state === 'new') pool = pool.filter(q => !q.hist?.seen);
   if (state === 'mistakes') pool = pool.filter(q => (q.mistakeDebt ?? 0) > 0);
   if (state === 'bookmarked') pool = pool.filter(q => q.bookmarked);
@@ -56,6 +58,17 @@ export function startSession(root, queue, opts, onDone) {
     if (s.answered && ['1', '2', '3'].includes(e.key)) root.querySelector(`[data-grade="${+e.key - 1}"]`)?.click();
   };
   document.addEventListener('keydown', onKey);
+
+  // Marcador en vivo: esta sesión y el acierto acumulado del subtema.
+  const live = { bad: 0, streak: 0, topics: new Map() };
+  const topicOf = (name) => { if (!live.topics.has(name)) live.topics.set(name, { ok: 0, n: 0 }); return live.topics.get(name); };
+  packAttempts().then(list => { for (const a of list) if (a.selectedIndex !== null && a.at < s.startedAt) { const t = topicOf(a.topic); t.n++; if (a.correct) t.ok++; } paintLive(); });
+  function paintLive() {
+    const el = root.querySelector('#live'), q = s.queue[s.i]; if (!el) return;
+    const n = s.correct + live.bad, t = topicOf(q.topic);
+    el.innerHTML = [['Aciertos', s.correct], ['Fallos', live.bad], ['Sesión', n ? `${Math.round(100 * s.correct / n)} %` : '—'], ['Seguidos', live.streak], ['Subtema', t.n ? `${Math.round(100 * t.ok / t.n)} %` : '—']]
+      .map(([l, v]) => `<div class="flex-1 min-w-0 text-center"><div class="font-black tabular-nums">${v}</div><div class="text-[10px] font-semibold text-slate-500 truncate">${l}</div></div>`).join('');
+  }
   const cleanup = () => document.removeEventListener('keydown', onKey);
 
   render();
@@ -88,6 +101,7 @@ export function startSession(root, queue, opts, onDone) {
           <div class="h-1.5 bg-slate-200 rounded-full overflow-hidden">
             <div class="h-full bg-brand-600 transition-all duration-300" style="width:${pct}%"></div>
           </div>
+          <div id="live" class="flex mt-3 bg-white border border-slate-200 rounded-xl py-2" aria-live="off"></div>
         </div>
 
         ${card(`
@@ -101,6 +115,7 @@ export function startSession(root, queue, opts, onDone) {
         `)}
       </div>`;
 
+    paintLive();
     const opts = root.querySelector('#opts');
     root.querySelector('[data-bookmark]').onclick = async e => { q.bookmarked=!q.bookmarked; await db.put('questions',q); e.currentTarget.textContent=q.bookmarked?'🔖':'☆'; };
     order.forEach((origIdx, pos) => {
@@ -125,7 +140,9 @@ export function startSession(root, queue, opts, onDone) {
     s.answered = true; s.selected = origIdx;
     const q = current();
     const ok = origIdx === q.correctIndex;
-    if (ok) s.correct++;
+    if (ok) { s.correct++; live.streak++; } else { live.bad++; live.streak = 0; }
+    const lt = topicOf(q.topic); lt.n++; if (ok) lt.ok++;
+    paintLive();
     navigator.vibrate?.(ok ? 12 : [10, 40, 10]);
 
     // Pinta opciones
@@ -154,6 +171,7 @@ export function startSession(root, queue, opts, onDone) {
         ${q.feedback ? `<p class="text-sm leading-relaxed ${ok ? 'text-emerald-900' : 'text-rose-900'}">${esc(q.feedback)}</p>` : '<p class="text-sm italic text-slate-500">Esta pregunta no tiene explicación.</p>'}
         ${q.documentId ? `<p class="text-xs mt-3 opacity-75"><b>Fuente:</b> ${esc(q.documentId)}${q.section ? ` · § ${esc(q.section)}` : ''}${q.page ? ` · pág. ${q.page}` : ''}</p>` : ''}
       </div>
+      ${aiNoteHtml(q.aiNote)}
       ${ok ? `
       <div class="mt-4">
         <p class="text-xs font-bold text-slate-500 mb-2">¿Cómo de seguro estabas? <span class="font-normal">(ajusta cuándo repasarla)</span></p>
@@ -211,11 +229,15 @@ export function startExamSession(root, queue, opts, onDone) {
   const { exam } = opts, penalty = exam.penalty ?? 3;
   const startedAt = Date.now();
   const answers = Array(queue.length).fill(null);
-  const marked = new Set();
+  const marked = new Set(), spent = Array(queue.length).fill(0);
+  let shownAt = Date.now();
   const optionOrders = queue.map(q => optionOrder(q));
   let i = 0, timer;
   render();
   timer = setInterval(updateTimer, 1000);
+
+  // Tiempo real dedicado a cada pregunta, aunque se vuelva a ella.
+  const leave = () => { spent[i] += Date.now() - shownAt; shownAt = Date.now(); };
 
   function render() {
     const q = queue[i], order = optionOrders[i];
@@ -232,11 +254,11 @@ export function startExamSession(root, queue, opts, onDone) {
       <p class="text-xs text-center text-slate-500">${answers.filter(x=>x!==null).length}/${queue.length} respondidas · ${marked.size} marcadas</p>
     </div>`;
     updateTimer();
-    root.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{i=+b.dataset.jump;render();});
+    root.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{leave();i=+b.dataset.jump;render();});
     root.querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>{answers[i]=+b.dataset.answer;render();});
     root.querySelector('[data-mark]').onclick=()=>{marked.has(i)?marked.delete(i):marked.add(i);render();};
-    root.querySelector('[data-prev]')?.addEventListener('click',()=>{if(i>0){i--;render();}});
-    root.querySelector('[data-next]')?.addEventListener('click',()=>{i++;render();});
+    root.querySelector('[data-prev]')?.addEventListener('click',()=>{if(i>0){leave();i--;render();}});
+    root.querySelector('[data-next]')?.addEventListener('click',()=>{leave();i++;render();});
     root.querySelector('[data-submit]')?.addEventListener('click',submit);
   }
 
@@ -245,23 +267,23 @@ export function startExamSession(root, queue, opts, onDone) {
   async function submit(){
     const pending=answers.filter(x=>x===null).length;
     if (!await confirmDialog('¿Entregar examen?', pending?`Quedan ${pending} preguntas sin responder.`:'Se corregirán todas las respuestas.','Entregar',false)) return;
-    clearInterval(timer);
+    clearInterval(timer); leave();
     const log=[]; let correct=0;
     for(let n=0;n<queue.length;n++){
       const q=queue[n], selected=answers[n], ok=selected===q.correctIndex;
       if(ok) correct++;
       const updated=applyResult(q,ok,ok?2:0); queue[n]=updated; await db.put('questions',updated);
-      await db.put('attempts',{packId:q.packId,questionId:q.id,scope:q.scope,topic:q.topic,category:q.category,questionType:q.questionType,selectedIndex:selected,correctIndex:q.correctIndex,correct:ok,grade:ok?2:0,at:Date.now(),mode:'exam'});
+      await db.put('attempts',{packId:q.packId,questionId:q.id,scope:q.scope,topic:q.topic,category:q.category,questionType:q.questionType,selectedIndex:selected,correctIndex:q.correctIndex,correct:ok,grade:ok?2:0,at:Date.now(),elapsedMs:spent[n],mode:'exam'});
       log.push({questionId:q.id,correct:ok,selectedIndex:selected,correctIndex:q.correctIndex});
     }
     const incorrect=log.filter(x=>x.selectedIndex!==null&&!x.correct).length;
     const points=examPoints(correct,incorrect,penalty), grade=examGrade(correct,incorrect,queue.length,penalty);
-    await db.put('sessions',{packId:queue[0].packId,mode:'exam',examType:exam.name,penalty,at:startedAt,durationMs:Date.now()-startedAt,total:queue.length,answered:queue.length-pending,correct,incorrect,points,grade,aborted:false,log});
-    onDone({mode:'exam',examType:exam.name,penalty,queue,log,correct,incorrect,points,grade,answered:queue.length-pending,startedAt,aborted:false});
+    const sessionId = await db.put('sessions',{packId:queue[0].packId,mode:'exam',examType:exam.name,penalty,at:startedAt,durationMs:Date.now()-startedAt,total:queue.length,answered:queue.length-pending,correct,incorrect,points,grade,aborted:false,log});
+    onDone({sessionId,mode:'exam',examType:exam.name,penalty,queue,log,correct,incorrect,points,grade,answered:queue.length-pending,startedAt,aborted:false});
   }
 }
 
-export function renderSummary(root, s, { onRetryWrong, onHome }) {
+export function renderSummary(root, s, { onRetryWrong, onHome, onStats, onAI }) {
   const examIncorrect = s.mode === 'exam' ? s.log.filter(l => l.selectedIndex !== null && !l.correct).length : 0;
   const examTotal = s.queue.length;
   const netPoints = s.mode === 'exam' ? examPoints(s.correct, examIncorrect, s.penalty) : s.correct;
@@ -291,13 +313,17 @@ export function renderSummary(root, s, { onRetryWrong, onHome }) {
           ${s.mode==='exam'&&byBlock.length>1?`<div class="grid grid-cols-2 gap-3 mt-3 text-center">${byBlock.map(([b,logs])=>`<div class="bg-indigo-50 rounded-xl p-3"><b>${scopeResult(logs)}</b><div class="text-xs">${esc(b.name)}</div></div>`).join('')}</div>`:''}
           <div class="flex flex-col gap-2 mt-7">
             ${wrong.length ? btn(`🔁 Repetir los ${wrong.length} fallos`, 'data-retry', 'amber').replace('py-2.5', 'py-3') : ''}
+            ${wrong.length ? btn('🤖 Entender los fallos con IA', 'data-ai', 'ghost').replace('py-2.5', 'py-3') : ''}
+            ${btn('📊 Ver estadísticas', 'data-stats', 'ghost').replace('py-2.5', 'py-3')}
             ${btn('Volver al inicio', 'data-home', 'ghost').replace('py-2.5', 'py-3')}
           </div>
-          <p class="text-xs text-slate-400 mt-5">Tu progreso se guarda automáticamente en este dispositivo.</p>
+          <p class="text-xs text-slate-400 mt-5">Tu progreso se guarda automáticamente en tu perfil de este dispositivo.</p>
         </div>`)}
-      ${s.mode==='exam'?card(`<h3 class="font-extrabold mb-4">Revisión del examen</h3><div class="space-y-4">${s.log.map((l,i)=>{const q=s.queue[i];return `<details class="border rounded-xl p-3 ${l.correct?'border-emerald-200':'border-rose-300'}"><summary class="cursor-pointer font-bold">${i+1}. ${l.correct?'✓':'✕'} ${esc(q.enunciado)}</summary><div class="mt-3 text-sm space-y-2"><p><b>Tu respuesta:</b> ${l.selectedIndex==null?'Sin responder':esc(q.options[l.selectedIndex])}</p><p><b>Correcta:</b> ${esc(q.options[q.correctIndex])}</p>${q.feedback?`<p>${esc(q.feedback)}</p>`:''}${q.documentId?`<p class="text-xs text-slate-500"><b>Fuente:</b> ${esc(q.documentId)}${q.section?` · § ${esc(q.section)}`:''}</p>`:''}</div></details>`;}).join('')}</div>`):''}
+      ${s.mode==='exam'?card(`<h3 class="font-extrabold mb-4">Revisión del examen</h3><div class="space-y-4">${s.log.map((l,i)=>reviewItem(s.queue[i],l,i)).join('')}</div>`):''}
     </div>`;
   root.querySelector('[data-retry]')?.addEventListener('click', () => onRetryWrong(wrong));
+  root.querySelector('[data-ai]')?.addEventListener('click', onAI);
+  root.querySelector('[data-stats]').addEventListener('click', onStats);
   root.querySelector('[data-home]').addEventListener('click', onHome);
   if (!s.aborted && s.answered) toast(`${s.correct}/${s.answered} correctas`);
 }

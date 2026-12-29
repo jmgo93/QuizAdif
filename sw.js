@@ -1,9 +1,9 @@
 // Service worker: app-shell offline. Sube CACHE al desplegar cambios.
-const CACHE = 'quizmaster-v22';
+const CACHE = 'quizmaster-v24';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './js/app.js', './js/db.js', './js/model.js', './js/quiz.js', './js/ui.js', './js/views.js', './js/visuals.js',
-  './js/packs.js', './js/pack-crypto.js', './js/transfer.js', './js/views-packs.js', './packs/index.json', './vendor/tailwindcss.js',
+  './js/packs.js', './js/pack-crypto.js', './js/transfer.js', './js/views-packs.js', './js/profiles.js', './js/analytics.js', './js/ai-study.js', './js/charts.js', './js/views-stats.js', './js/views-ai.js', './js/views-profiles.js', './packs/index.json', './vendor/tailwindcss.js',
   './icons/favicon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
 

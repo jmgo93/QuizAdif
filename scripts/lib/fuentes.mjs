@@ -37,7 +37,11 @@ export async function loadDiscipline(id) {
   const files = existsSync(qdir) ? (await readdir(qdir)).filter(f => f.endsWith('.json')).sort() : [];
   for (const f of files) {
     const data = await readJson(path.join(qdir, f));
-    for (const q of Array.isArray(data) ? data : data.questions ?? []) questions.push({ ...q, _file: f });
+    for (const q of Array.isArray(data) ? data : data.questions ?? []) {
+      // Colección por defecto: la primera para lo importado de Word; la que indique «editorial» para el resto.
+      const collection = q.collection ?? (q.importada ? pack.collections?.[0]?.id : pack.collections?.find(c => c.editorial)?.id ?? pack.collections?.[0]?.id);
+      questions.push({ ...q, ...(collection ? { collection } : {}), _file: f });
+    }
   }
   return { ...pack, id, questions };
 }

@@ -16,6 +16,7 @@ export function validateDiscipline(pack) {
     if (typeof q.enunciado !== 'string' || !Array.isArray(q.options)) continue;
     if (ids.has(q.id)) errors.push(`${at}: id duplicado`); ids.add(q.id);
     if (q.scope && !blocks.has(q.scope)) errors.push(`${at}: el bloque «${q.scope}» no está en pack.json`);
+    if (q.collection && !(pack.collections ?? []).some(c => c.id === q.collection)) errors.push(`${at}: la colección «${q.collection}» no está en pack.json`);
     if (q.options.length < 2 || q.options.length > 8 || q.options.some(o => typeof o !== 'string' || !o.trim())) errors.push(`${at}: necesita entre 2 y 8 opciones con texto`);
     if (new Set(q.options).size !== q.options.length) errors.push(`${at}: opciones repetidas`);
     if (!Number.isInteger(q.correctIndex) || q.correctIndex < 0 || q.correctIndex >= q.options.length) errors.push(`${at}: correctIndex fuera de rango`);

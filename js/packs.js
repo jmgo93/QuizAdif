@@ -23,7 +23,23 @@ const meta = (k) => `${k}:${current?.id}`;
 export const getPref = (k, fallback) => db.getMeta(meta(k), fallback);
 export const setPref = (k, v) => db.setMeta(meta(k), v);
 
-export const questions = () => db.getAllBy('questions', 'packId', current.id);
+/** Todas las preguntas del tema, incluidas las colecciones que el usuario no ha activado. */
+export const allQuestions = () => db.getAllBy('questions', 'packId', current.id);
+/** Preguntas en uso: las del usuario más las de las colecciones activas. */
+export async function questions() {
+  const all = await allQuestions(), off = new Set(collectionState(all, await getPref('collections', null)).filter(c => !c.on).map(c => c.id));
+  return off.size ? all.filter(q => !(q.bundled && off.has(q.collection))) : all;
+}
+/** Una colección opcional empieza desactivada, salvo que el usuario ya la hubiera trabajado. */
+export const collectionState = (all, pref, defs = current?.collections ?? []) => defs.map(c => {
+  const mine = all.filter(q => q.bundled && q.collection === c.id);
+  return { ...c, count: mine.length, on: !c.optional || (pref?.[c.id] ?? mine.some(q => q.hist?.seen)) };
+});
+export const collections = async () => collectionState(await allQuestions(), await getPref('collections', null));
+export async function setCollection(id, on) {
+  const state = Object.fromEntries((await collections()).map(c => [c.id, c.on]));
+  await setPref('collections', { ...state, [id]: on });
+}
 export const attempts = () => db.getAllBy('attempts', 'packId', current.id);
 export const sessions = () => db.getAllBy('sessions', 'packId', current.id);
 
@@ -63,7 +79,8 @@ async function install(record, payload) {
   await db.replacePackQuestions(record.id, items);
   const { questions: _q, preguntas: _p, items: _i, id: _id, ...info } = payload;
   const saved = { ...info, ...record, name: info.name ?? record.name, icon: info.icon ?? record.icon ?? '📚',
-    description: info.description ?? record.description ?? '', count: items.length, locked: false };
+    description: info.description ?? record.description ?? '', count: items.length, locked: false,
+    subtopics: [...items.reduce((m, q) => m.set(q.topic, (m.get(q.topic) ?? 0) + 1), new Map())].map(([name, count]) => ({ name, count })) };
   await db.put('packs', saved);
   if (current?.id === saved.id) use(saved);
   return saved;
@@ -109,7 +126,7 @@ export async function refresh(entries) {
 /** Carga un paquete desde archivo: cifrado (queda bloqueado hasta poner la contraseña) o en claro. */
 export async function addFromFile(data, fileName = 'paquete') {
   const sealed = isSealed(data);
-  if (!sealed && data?.format) throw new Error('Este archivo no es un paquete de disciplina');
+  if (!sealed && data?.format) throw new Error('Este archivo no es un paquete de tema');
   const name = String(data?.name || fileName.replace(/(\.pack)?\.json$/i, ''));
   const slug = String(data?.id || name).toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'paquete';
   const base = { id: `archivo-${slug}`, source: 'file', name, icon: data.icon ?? '📚', description: data.description ?? '', disclaimer: data.disclaimer ?? '' };

@@ -51,6 +51,7 @@ export function normalizeQuestion(raw) {
     sourceQuote: String(raw.sourceQuote ?? '').trim(),
     status: ['draft', 'reviewed', 'verified'].includes(raw.status) ? raw.status : 'draft',
     bundled: Boolean(raw.bundled),
+    collection: String(raw.collection ?? ''),
     fixedOrder: Boolean(raw.fixedOrder), // las opciones se citan entre sí («A y B son correctas»): no barajar
     difficulty: clamp(Number(raw.difficulty ?? raw.dificultad ?? 2), 1, 3),
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
@@ -74,8 +75,8 @@ export const blankQuestion = () => ({
 export const resetProgress = (q) => ({ ...q, srs: newSrs(), hist: newHist(), mistakeDebt: 0, bookmarked: false });
 
 /** Deja solo el progreso de una pregunta (paquete bloqueado): sin enunciado, opciones ni respuesta. */
-export const toStub = ({ id, packId, bundled, srs, hist, bookmarked, mistakeDebt, createdAt }) =>
-  ({ id, packId, bundled, srs, hist, bookmarked, mistakeDebt, createdAt });
+export const toStub = ({ id, packId, bundled, collection, srs, hist, bookmarked, mistakeDebt, createdAt }) =>
+  ({ id, packId, bundled, collection, srs, hist, bookmarked, mistakeDebt, createdAt });
 
 /** Clave de deduplicación: enunciado normalizado. */
 export const dedupeKey = (q) =>
@@ -156,22 +157,6 @@ export function summarize(questions, attempts) {
     byMastery,
     byCategory,
   };
-}
-
-/** Serie diaria de aciertos/fallos de los últimos n días. */
-export function dailySeries(attempts, days = 14) {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const out = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const from = today.getTime() - i * DAY, to = from + DAY;
-    const a = attempts.filter(x => x.at >= from && x.at < to);
-    out.push({
-      label: new Date(from).toLocaleDateString('es', { day: '2-digit', month: '2-digit' }),
-      correct: a.filter(x => x.correct).length,
-      incorrect: a.filter(x => !x.correct).length,
-    });
-  }
-  return out;
 }
 
 /** Racha de días consecutivos con actividad. */

@@ -1,5 +1,5 @@
-// Importar y exportar preguntas propias y progreso de la disciplina activa.
-// El contenido de los paquetes con contraseña nunca se exporta en claro: solo su progreso.
+// Importar y exportar preguntas propias y progreso del tema activo.
+// La copia de progreso no incluye el contenido de los paquetes con contraseña.
 import * as db from './db.js';
 import * as packs from './packs.js';
 import { dedupeKey, extractQuestions, normalizeQuestion } from './model.js';
@@ -8,15 +8,15 @@ const BACKUP = 'quiz-progreso/1';
 export const isBackup = (d) => d?.format === BACKUP;
 
 export async function buildBackup() {
-  const [qs, attempts, sessions] = await Promise.all([packs.questions(), packs.attempts(), packs.sessions()]);
+  const [qs, attempts, sessions] = await Promise.all([packs.allQuestions(), packs.attempts(), packs.sessions()]);
   return {
     format: BACKUP, packId: packs.active().id, packName: packs.active().name, exportedAt: Date.now(),
-    progress: qs.filter(q => q.bundled && (q.hist.seen || q.bookmarked)).map(({ id, srs, hist, bookmarked, mistakeDebt }) => ({ id, srs, hist, bookmarked, mistakeDebt })),
+    progress: qs.filter(q => q.bundled && (q.hist.seen || q.bookmarked || q.aiNote)).map(({ id, srs, hist, bookmarked, mistakeDebt, aiNote }) => ({ id, srs, hist, bookmarked, mistakeDebt, aiNote })),
     questions: qs.filter(q => !q.bundled), attempts, sessions,
   };
 }
 
-export const ownQuestions = async () => (await packs.questions()).filter(q => !q.bundled).map(({ srs, hist, packId, bundled, mistakeDebt, bookmarked, ...q }) => q);
+export const ownQuestions = async () => (await packs.allQuestions()).filter(q => !q.bundled).map(({ srs, hist, packId, bundled, mistakeDebt, bookmarked, ...q }) => q);
 
 const progressOf = ({ srs, hist, bookmarked, mistakeDebt }) => ({ srs, hist, bookmarked: Boolean(bookmarked), mistakeDebt: mistakeDebt ?? 0 });
 /** Se queda con el progreso más avanzado de los dos. */
@@ -25,11 +25,11 @@ const best = (mine, theirs) => (theirs?.srs && (theirs.hist?.seen ?? 0) > (mine.
 /** Admite listas de preguntas, copias actuales y copias de versiones anteriores de la app. */
 export async function importData(data) {
   const pack = packs.active(), legacy = !data?.format && Array.isArray(data?.attempts);
-  if (isBackup(data) && data.packId !== pack.id) throw new Error(`esta copia es de «${data.packName}». Abre primero esa disciplina.`);
-  if (legacy && data.questions?.some(q => q.bundled) && pack.id !== 'adif') throw new Error('esta copia es de ADIF. Abre primero esa disciplina.');
+  if (isBackup(data) && data.packId !== pack.id) throw new Error(`esta copia es de «${data.packName}». Abre primero ese tema.`);
+  if (legacy && data.questions?.some(q => q.bundled) && pack.id !== 'adif') throw new Error('esta copia es de ADIF. Abre primero ese tema.');
   if (data?.format && !isBackup(data)) throw new Error('no es un archivo de preguntas ni una copia de progreso.');
 
-  const existing = await packs.questions();
+  const existing = await packs.allQuestions();
   const byId = new Map(existing.map(q => [q.id, q]));
   const byKey = new Map(existing.map(q => [dedupeKey(q), q]));
   const scopes = new Set(packs.blocks().map(b => b.id));
@@ -37,7 +37,7 @@ export async function importData(data) {
 
   for (const p of data.progress ?? []) {
     const mine = byId.get(p.id);
-    if (mine && p.srs && p.hist) { batch.set(mine.id, { ...mine, ...best(mine, p) }); out.progress++; }
+    if (mine && p.srs && p.hist) { batch.set(mine.id, { ...mine, ...best(mine, p), aiNote: mine.aiNote ?? p.aiNote }); out.progress++; }
   }
   for (const raw of extractQuestions(data)) {
     const q = normalizeQuestion(raw);

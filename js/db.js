@@ -1,7 +1,8 @@
 // IndexedDB: almacenamiento persistente e ilimitado (paquetes, preguntas, intentos, sesiones, ajustes)
 import { toStub } from './model.js';
+import { activeProfile, dbNameOf } from './profiles.js';
 
-const DB_NAME = 'quizmaster'; // conserva instalaciones anteriores
+const DB_NAME = dbNameOf(activeProfile().id);
 const DB_VER = 3;
 
 /** @type {IDBDatabase|null} */
@@ -73,13 +74,24 @@ function migrateToPacks(t) {
   tag('sessions', () => 'adif');
 }
 
+// Avisa de los cambios a esta pestaña y a las demás del mismo perfil: las estadísticas se actualizan en vivo.
+const bus = new EventTarget(), channel = globalThis.document && 'BroadcastChannel' in globalThis ? new BroadcastChannel(`datos:${DB_NAME}`) : null;
+if (channel) channel.onmessage = () => bus.dispatchEvent(new Event('change'));
+let queued = false;
+function changed(store) {
+  if (store === 'meta' || queued) return;
+  queued = true; // varias escrituras seguidas = un solo aviso
+  setTimeout(() => { queued = false; bus.dispatchEvent(new Event('change')); channel?.postMessage(1); }, 200);
+}
+export const onChange = (fn) => bus.addEventListener('change', fn);
+
 const tx = async (store, mode = 'readonly') => (await open()).transaction(store, mode).objectStore(store);
 const wrap = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
 export const getAll  = async (store) => wrap((await tx(store)).getAll());
 export const get     = async (store, key) => wrap((await tx(store)).get(key));
-export const put     = async (store, val) => wrap((await tx(store, 'readwrite')).put(val));
-export const del     = async (store, key) => wrap((await tx(store, 'readwrite')).delete(key));
+export const put     = async (store, val) => { const r = await wrap((await tx(store, 'readwrite')).put(val)); changed(store); return r; };
+export const del     = async (store, key) => { await wrap((await tx(store, 'readwrite')).delete(key)); changed(store); };
 export const clear   = async (store) => wrap((await tx(store, 'readwrite')).clear());
 export const count   = async (store) => wrap((await tx(store)).count());
 
@@ -92,7 +104,7 @@ export async function putMany(store, items) {
     const t = db.transaction(store, 'readwrite');
     const s = t.objectStore(store);
     items.forEach(i => s.put(i));
-    t.oncomplete = () => res(items.length);
+    t.oncomplete = () => { changed(store); res(items.length); };
     t.onerror = () => rej(t.error);
   });
 }
@@ -105,7 +117,7 @@ async function atomic(names, fn) {
   const db = await open();
   return new Promise((res, rej) => {
     const t = db.transaction(names, 'readwrite');
-    t.oncomplete = () => res();
+    t.oncomplete = () => { names.forEach(changed); res(); };
     t.onerror = t.onabort = () => rej(t.error);
     fn(Object.fromEntries(names.map(n => [n, t.objectStore(n)])));
   });
@@ -122,7 +134,7 @@ export async function replacePackQuestions(packId, items) {
     for (const q of items) {
       const old = byId.get(q.id);
       questions.put(old ? { ...q, srs: old.srs, hist: old.hist, bookmarked: old.bookmarked ?? false,
-        mistakeDebt: old.mistakeDebt ?? 0, createdAt: old.createdAt } : q);
+        mistakeDebt: old.mistakeDebt ?? 0, aiNote: old.aiNote, createdAt: old.createdAt } : q);
     }
     for (const q of existing) if (q.bundled && !ids.has(q.id)) questions.delete(q.id);
   });

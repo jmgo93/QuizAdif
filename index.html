@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#312e81">
-<meta name="description" content="QuizMaster — Prepara exámenes tipo test de distintas disciplinas con práctica, simulacros y repaso inteligente.">
+<meta name="description" content="QuizMaster — Prepara exámenes tipo test de distintos temas con práctica, simulacros y repaso inteligente.">
 <title>QuizMaster</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
@@ -42,7 +42,8 @@ tailwind.config = { theme: { extend: { colors: { brand: { 50:'#eef2ff',100:'#e0e
       <span>Quiz<span class="text-indigo-300">Master</span></span>
     </button>
     <div class="flex items-center gap-2 min-w-0">
-      <button data-nav="packs" id="packLabel" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg truncate max-w-[7rem] md:max-w-xs" title="Cambiar de disciplina">📚 Disciplinas</button>
+      <button data-nav="packs" id="packLabel" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg truncate max-w-[7rem] md:max-w-xs" title="Cambiar de tema">📚 Temas</button>
+      <button id="btnProfile" class="w-8 h-8 shrink-0 rounded-full bg-indigo-300 text-brand-900 font-black text-sm"></button>
       <button id="btnFontSize" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-2 md:px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0" title="Cambiar tamaño de letra" aria-label="Cambiar tamaño de letra">A 100%</button>
       <button id="btnInstall" hidden aria-label="Instalar la app" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0">⤓<span class="hidden md:inline"> Instalar</span></button>
       <span id="syncDot" class="hidden md:inline text-[10px] text-indigo-300 font-semibold"></span>
@@ -54,8 +55,8 @@ tailwind.config = { theme: { extend: { colors: { brand: { 50:'#eef2ff',100:'#e0e
       <button data-nav="study" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Estudiar</button>
       <button data-nav="bank" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Banco</button>
       <button data-nav="stats" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Progreso</button>
-      <button data-nav="prompt" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Generador IA</button>
-      <button data-nav="packs" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Disciplinas</button>
+      <button data-nav="prompt" class="px-3 py-2.5 hover:bg-white/10 rounded-t">IA</button>
+      <button data-nav="packs" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Temas</button>
       <button data-nav="help" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Ayuda</button>
     </div>
   </nav>

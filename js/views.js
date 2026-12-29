@@ -2,14 +2,27 @@
 import * as db from './db.js';
 import {
   normalizeQuestion, resetProgress, blankQuestion, summarize,
-  dailySeries, streakDays, mastery, isDue, relTime, clamp,
+  streakDays, mastery, isDue, relTime, clamp,
 } from './model.js';
-import { h, esc, btn, card, stat, bar, empty, toast, copy, download, confirmDialog, barChart } from './ui.js';
+import { h, esc, btn, card, stat, bar, empty, toast, copy, download, confirmDialog } from './ui.js';
 import { topicVisual, categoryIcon } from './visuals.js';
 import * as packs from './packs.js';
 import { buildBackup, importData, ownQuestions } from './transfer.js';
 import { isSealed } from './pack-crypto.js';
 import { examReady, examSize } from './quiz.js';
+import { recommendations } from './analytics.js';
+import { recommendationCard, runAction } from './views-stats.js';
+
+/** Interruptores de las colecciones opcionales del tema (p. ej. el banco anterior de ADIF). */
+async function collectionToggles() {
+  const list = (await packs.collections()).filter(c => c.optional && c.count);
+  return list.map(c => `<label class="flex items-start gap-3 cursor-pointer"><input type="checkbox" data-collection="${esc(c.id)}" ${c.on ? 'checked' : ''} class="w-5 h-5 mt-0.5 accent-indigo-600 shrink-0"><span class="text-sm"><b>Incluir «${esc(c.name)}»</b> (${c.count})${c.description ? `<span class="block text-xs text-slate-500">${esc(c.description)}</span>` : ''}</span></label>`).join('');
+}
+const bindCollections = (root, ctx, route) => root.querySelectorAll('[data-collection]').forEach(i => i.onchange = async () => {
+  await packs.setCollection(i.dataset.collection, i.checked);
+  toast(i.checked ? 'Preguntas incorporadas' : 'Preguntas ocultas: tu progreso en ellas se conserva');
+  ctx.go(route);
+});
 
 const blockOptions = (selected) => packs.blocks().map(b => `<option value="${esc(b.id)}" ${b.id === selected ? 'selected' : ''}>${esc(b.icon)} ${esc(b.name)}</option>`).join('');
 const manyBlocks = () => packs.blocks().length > 1;
@@ -20,6 +33,8 @@ export async function home(root, ctx) {
   const attempts = await packs.attempts();
   const s = summarize(qs, attempts);
   const streak = streakDays(attempts);
+  const toggles = await collectionToggles();
+  const recs = recommendations({ questions: qs, attempts, sessions: await packs.sessions(), exams: packs.exams() }).slice(0, 2);
 
   if (!qs.length) {
     root.innerHTML = `
@@ -33,7 +48,7 @@ export async function home(root, ctx) {
               ${btn('📥 Importar preguntas (JSON)', 'data-nav="bank"').replace('py-2.5', 'py-3.5')}
               ${btn('✍️ Crear mi primera pregunta', 'data-new', 'ghost').replace('py-2.5', 'py-3.5')}
               ${btn('🤖 Generar preguntas con IA', 'data-nav="prompt"', 'ghost').replace('py-2.5', 'py-3.5')}
-              ${btn('📚 Cambiar de disciplina', 'data-nav="packs"', 'ghost').replace('py-2.5', 'py-3.5')}
+              ${btn('📚 Cambiar de tema', 'data-nav="packs"', 'ghost').replace('py-2.5', 'py-3.5')}
               ${btn('📘 ¿Cómo funciona esto?', 'data-nav="help"', 'ghost').replace('py-2.5', 'py-3.5')}
             </div>
           </div>`)}
@@ -47,7 +62,7 @@ export async function home(root, ctx) {
     <div class="fade-in space-y-5">
       <div class="flex items-center justify-between gap-3">
         <h1 class="text-xl font-extrabold min-w-0 truncate">${esc(packs.active().icon)} ${esc(packs.active().name)}</h1>
-        <button data-nav="packs" class="shrink-0 text-xs font-bold text-brand-600 hover:underline">Cambiar disciplina</button>
+        <button data-nav="packs" class="shrink-0 text-xs font-bold text-brand-600 hover:underline">Cambiar de tema</button>
       </div>
       ${dueNow ? `
       <div class="bg-gradient-to-br from-brand-600 to-brand-900 text-white rounded-2xl p-5 md:p-6 shadow-lg">
@@ -74,6 +89,9 @@ export async function home(root, ctx) {
         ${stat(`${streak}d`, 'Racha', 'amber')}
       </div>
 
+      ${recs.length ? card(`<h3 class="font-extrabold">Qué hacer ahora</h3><ul>${recs.map(recommendationCard).join('')}</ul>`) : ''}
+      ${toggles ? card(`<h3 class="font-extrabold mb-3">Preguntas del tema</h3>${toggles}`) : ''}
+
       <div class="grid md:grid-cols-2 gap-4">
         ${card(`
           <h3 class="font-extrabold mb-3">Empezar a estudiar</h3>
@@ -89,6 +107,8 @@ export async function home(root, ctx) {
       </div>
     </div>`;
 
+  bindCollections(root, ctx, 'home');
+  root.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => runAction(ctx, recs[+b.dataset.rec].action));
   root.querySelector('[data-review]')?.addEventListener('click', () => ctx.go('study', { auto: 'review' }));
   root.querySelector('[data-exam]')?.addEventListener('click', () => ctx.go('study', { auto: `exam-${packs.exams().at(-1).id}` }));
   root.querySelector('[data-weak]')?.addEventListener('click', () => ctx.go('study', { auto: 'weak' }));
@@ -116,18 +136,20 @@ export async function study(root, ctx) {
 
   const prefs = await packs.getPref('studyPrefs', { scope: 'all', topic:'ALL', category: 'ALL', questionType:'ALL', limit: 20, shuffleOptions: true });
 
+  const toggles = await collectionToggles();
   root.innerHTML = `
     <div class="fade-in max-w-2xl mx-auto space-y-4">
       <h1 class="text-2xl font-extrabold">Configurar sesión</h1>
+      ${toggles ? card(toggles) : ''}
 
       ${card(`
         <div ${manyBlocks() ? '' : 'hidden'} class="mb-5">
           <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bloque</label>
           <select id="scope" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white"></select>
         </div>
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Tema</label>
+        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Subtema</label>
         <select id="topic" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white">
-          <option value="ALL">Todos los temas</option>
+          <option value="ALL">Todos los subtemas</option>
         </select>
         <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mt-5 mb-2">Categoría</label>
         <select id="cat" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white focus:border-brand-500 focus:ring-0">
@@ -165,6 +187,7 @@ export async function study(root, ctx) {
       </div>
     </div>`;
 
+  bindCollections(root, ctx, 'study');
   const $ = (id) => root.querySelector(id);
   $('#limit').oninput = e => $('#limitVal').textContent = e.target.value;
 
@@ -184,7 +207,7 @@ export async function study(root, ctx) {
   };
   const refreshFilters = () => {
     const scoped = selection.scope === 'all' ? qs : qs.filter(q => q.scope === selection.scope);
-    selection.topic = setOptions($('#topic'), 'Todos los temas', counts(scoped, 'topic'), selection.topic, value => `${topicVisual(value)[0]} `);
+    selection.topic = setOptions($('#topic'), 'Todos los subtemas', counts(scoped, 'topic'), selection.topic, value => `${topicVisual(value)[0]} `);
     const themed = selection.topic === 'ALL' ? scoped : scoped.filter(q => q.topic === selection.topic);
     selection.category = setOptions($('#cat'), 'Todas las categorías', counts(themed, 'category'), selection.category, value => `${categoryIcon(value)} `);
     const categorised = selection.category === 'ALL' ? themed : themed.filter(q => q.category === selection.category);
@@ -293,7 +316,7 @@ export async function bank(root, ctx) {
       <div class="flex gap-2 flex-wrap">
         <input id="q" placeholder="🔍 Buscar…" class="flex-1 min-w-[180px] border-2 border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold focus:border-brand-500 focus:ring-0">
         <select id="fscope" ${manyBlocks() ? '' : 'hidden'} class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">🗂️ Todos los bloques</option>${blockOptions()}</select>
-        <select id="ftopic" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">📚 Todos los temas</option>${topics.map(t => `<option value="${esc(t)}">${topicVisual(t)[0]} ${esc(t)}</option>`).join('')}</select>
+        <select id="ftopic" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">📚 Todos los subtemas</option>${topics.map(t => `<option value="${esc(t)}">${topicVisual(t)[0]} ${esc(t)}</option>`).join('')}</select>
         <select id="fcat" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">🏷️ Todas las categorías</option>${cats.map(c => `<option value="${esc(c)}">${categoryIcon(c)} ${esc(c)}</option>`).join('')}</select>
         <select id="fst" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white">
           <option value="ALL">Cualquier estado</option><option value="new">Nuevas</option><option value="learning">Aprendiendo</option><option value="weak">Débiles</option><option value="mastered">Dominadas</option><option value="due">Toca repasar</option>
@@ -311,7 +334,7 @@ export async function bank(root, ctx) {
       const data = JSON.parse(text);
       if (isSealed(data)) {
         const rec = await packs.addFromFile(data, name);
-        toast(`«${rec.name}» cargada: introduce su contraseña`);
+        toast(`«${rec.name}» cargado: introduce su contraseña`);
         return ctx.go('packs');
       }
       const r = await importData(data);
@@ -430,7 +453,7 @@ function editor(root, ctx, q0, isNew) {
             <select id="b" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">${blockOptions(q.scope)}</select>
           </div>
           <div>
-            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Tema</label>
+            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Subtema</label>
             <input id="t" value="${esc(q.topic)}" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 focus:border-brand-500 focus:ring-0">
           </div>
           <div>
@@ -465,7 +488,7 @@ function editor(root, ctx, q0, isNew) {
       sync();
       const norm = normalizeQuestion(q);
       if (!norm) return toast('Falta el enunciado o hay menos de 2 opciones con texto', 'err');
-      await db.put('questions', { ...norm, id: q.id, packId: packs.active().id, srs: q.srs, hist: q.hist });
+      await db.put('questions', { ...norm, id: q.id, packId: packs.active().id, srs: q.srs, hist: q.hist, aiNote: q.aiNote });
       toast(isNew ? 'Pregunta creada' : 'Cambios guardados');
       el.remove(); ctx.go('bank');
     };
@@ -497,7 +520,7 @@ async function exportDialog(ctx) {
           ${btn('💾 Copia de progreso (y preguntas propias)', 'data-full').replace('py-2.5', 'py-3 text-left')}
           ${btn(`📄 Solo mis preguntas (${own.length})`, `data-only ${own.length ? '' : 'disabled'}`, 'ghost').replace('py-2.5', 'py-3 text-left')}
           ${btn('📋 Copiar mis preguntas', `data-clip ${own.length ? '' : 'disabled'}`, 'ghost').replace('py-2.5', 'py-3 text-left')}
-          ${btn('🗑️ Reiniciar esta disciplina', 'data-wipe', 'danger').replace('py-2.5', 'py-3 text-left')}
+          ${btn('🗑️ Reiniciar este tema', 'data-wipe', 'danger').replace('py-2.5', 'py-3 text-left')}
           ${btn('Cerrar', 'data-close', 'ghost').replace('py-2.5', 'py-3')}
         </div>
       </div>
@@ -509,124 +532,14 @@ async function exportDialog(ctx) {
   el.querySelector('[data-clip]').onclick = () => { copy(only()); el.remove(); };
   el.querySelector('[data-wipe]').onclick = async () => {
     el.remove();
-    if (await confirmDialog(`¿Reiniciar ${pack.name}?`, 'Se borran tu progreso, tu historial y las preguntas que hayas añadido a esta disciplina. Exporta antes si quieres conservarlos.', 'Reiniciar')) {
+    if (await confirmDialog(`¿Reiniciar ${pack.name}?`, 'Se borran tu progreso, tu historial y las preguntas que hayas añadido a este tema. Exporta antes si quieres conservarlos.', 'Reiniciar')) {
       await db.resetPack(pack.id, resetProgress, true);
-      toast('Disciplina reiniciada'); ctx.go('home');
+      toast('Tema reiniciado'); ctx.go('home');
     }
   };
   el.querySelector('[data-close]').onclick = () => el.remove();
   el.onclick = e => { if (e.target === el) el.remove(); };
   document.body.appendChild(el);
-}
-
-// ---------------------------------------------------------------- STATS
-export async function stats(root) {
-  const qs = await packs.questions();
-  const attempts = await packs.attempts();
-  const sessions = await packs.sessions();
-  if (!attempts.length) { root.innerHTML = empty('Aún sin datos', 'Completa una sesión de estudio y aquí verás tu evolución.', btn('Estudiar ahora', 'data-nav="study"')); return; }
-
-  const s = summarize(qs, attempts);
-  const series = dailySeries(attempts, 14);
-  const streak = streakDays(attempts);
-  const cats = Object.entries(s.byCategory).sort((a, b) => (a[1].rate ?? 101) - (b[1].rate ?? 101));
-  const worst = cats.filter(([, c]) => c.rate !== null && c.rate < 70);
-  const rateOf = a => a.length ? Math.round(100*a.filter(x=>x.correct).length/a.length) : 0;
-  const exams = sessions.filter(x=>x.mode==='exam').sort((a,b)=>b.at-a.at).slice(0,10);
-  const mistakeCount = qs.filter(q=>(q.mistakeDebt??0)>0).length;
-  const avgSeconds = attempts.filter(a=>a.elapsedMs).length ? Math.round(attempts.filter(a=>a.elapsedMs).reduce((n,a)=>n+a.elapsedMs,0)/attempts.filter(a=>a.elapsedMs).length/1000) : 0;
-  const qById = new Map(qs.map(q=>[q.id,q]));
-  const byType = Object.entries(attempts.reduce((acc,a)=>{const t=a.questionType||qById.get(a.questionId)?.questionType||'Sin clasificar';const x=(acc[t]??={total:0,correct:0});x.total++;if(a.correct)x.correct++;return acc;},{})).sort((a,b)=>(a[1].correct/a[1].total)-(b[1].correct/b[1].total));
-  const rateColor = rate => rate === null ? 'slate' : rate >= 80 ? 'emerald' : rate >= 60 ? 'amber' : 'rose';
-  const rateText = rate => rate === null ? 'text-slate-400' : rate >= 80 ? 'text-emerald-700' : rate >= 60 ? 'text-amber-700' : 'text-rose-600';
-  const topicGroups = new Map();
-  cats.forEach(row => {
-    const topic = row[1].topic;
-    if (!topicGroups.has(topic)) topicGroups.set(topic, []);
-    topicGroups.get(topic).push(row);
-  });
-  const topicsForScope = scope => [...topicGroups.entries()].filter(([,rows]) => rows[0][1].scope === scope).map(([topic]) => topic).sort((a,b) => a.localeCompare(b, 'es'));
-  const progressPrefs = await packs.getPref('progressPrefs', { scope:'', topic:'' });
-  let progressScope = packs.blocks().some(b => b.id === progressPrefs.scope) ? progressPrefs.scope : packs.blocks()[0].id;
-  let progressTopics = topicsForScope(progressScope);
-  let progressTopic = progressTopics.includes(progressPrefs.topic) ? progressPrefs.topic : progressTopics[0];
-  const topicPanel = topic => {
-    const rows = [...(topicGroups.get(topic) || [])].sort(([,a],[,b]) => a.category.localeCompare(b.category, 'es'));
-    if (!rows.length) return '';
-    const [icon, bg, border] = topicVisual(topic);
-    const summary = rows.reduce((acc, [,c]) => ({ total:acc.total+c.total, seen:acc.seen+c.seen, correct:acc.correct+c.correct }), { total:0, seen:0, correct:0 });
-    const topicRate = summary.seen ? Math.round(100 * summary.correct / summary.seen) : null;
-    return `<details data-topic-progress class="group rounded-2xl overflow-hidden shadow-sm" style="background:${bg};border:1px solid ${border}">
-      <summary class="list-none cursor-pointer select-none p-4 flex items-center gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-inset">
-        <span class="text-3xl shrink-0" aria-hidden="true">${icon}</span>
-        <span class="flex-1 min-w-0"><span class="block font-extrabold text-slate-800">${esc(topic)}</span><span class="block text-xs font-semibold text-slate-500 mt-0.5">${rows.length} subtemas · ${summary.total} preguntas · ${summary.seen} ${summary.seen === 1 ? 'respuesta' : 'respuestas'}</span></span>
-        <span class="text-right shrink-0"><span class="block font-black tabular-nums ${rateText(topicRate)}">${topicRate === null ? '—' : topicRate + '%'}</span><span class="block text-[10px] text-slate-500">global</span></span>
-        <span class="text-slate-500 transition-transform group-open:rotate-180" aria-hidden="true">⌄</span>
-      </summary>
-      <div class="px-4 pb-4">
-        ${bar(topicRate ?? 0, rateColor(topicRate))}
-        <h5 class="font-extrabold text-xs uppercase tracking-wide text-slate-600 mt-4 mb-2">Subtemas</h5>
-        <div class="rounded-xl bg-white/75 border border-white overflow-hidden">
-          ${rows.map(([,c]) => `<div class="p-3 border-b border-slate-200/70 last:border-0"><div class="flex justify-between gap-3 text-xs font-bold mb-1.5"><span class="text-slate-700">${categoryIcon(c.category)} ${esc(c.category)}</span><span class="tabular-nums shrink-0 ${rateText(c.rate)}">${c.rate === null ? 'sin datos' : c.rate + '%'} · ${c.total} preg.</span></div>${bar(c.rate ?? 0, rateColor(c.rate))}</div>`).join('')}
-        </div>
-      </div>
-    </details>`;
-  };
-
-  root.innerHTML = `
-    <div class="fade-in space-y-4">
-      <h1 class="text-2xl font-extrabold">Tu progreso</h1>
-
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        ${stat(s.answered, 'Respuestas', 'slate')}
-        ${stat(`${s.rate}%`, 'Tasa acierto', 'emerald')}
-        ${stat(`${streak}d`, 'Racha', 'amber')}
-        ${stat(sessions.length, 'Sesiones', 'brand'.replace('brand', 'slate'))}
-      </div>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        ${manyBlocks() ? packs.blocks().map(b => stat(`${rateOf(attempts.filter(a => a.scope === b.id))}%`, `${b.icon} ${b.name}`, b.color)).join('') : ''}
-        ${stat(mistakeCount,'Fallos pendientes','rose')}${stat(`${avgSeconds}s`,'Tiempo/pregunta','slate')}
-      </div>
-
-      ${card(`
-        <h3 class="font-extrabold mb-1">Actividad (14 días)</h3>
-        <p class="text-xs text-slate-400 mb-3"><span class="text-emerald-500 font-bold">■</span> aciertos · <span class="text-rose-400 font-bold">■</span> fallos</p>
-        ${barChart(series)}`)}
-
-      ${worst.length ? `
-      <div class="bg-amber-50 border border-amber-200 rounded-2xl p-5">
-        <h3 class="font-extrabold text-amber-900 mb-1">💡 Dónde centrarte</h3>
-        <p class="text-sm text-amber-800">Tu punto más flojo es <b>${esc(worst[0][1].topic)} · ${esc(worst[0][1].category)}</b> (${worst[0][1].rate}% de acierto).</p>
-      </div>` : ''}
-
-      ${card(`<h3 class="font-extrabold mb-1">Progreso por tema</h3><p class="text-xs text-slate-500 mb-4">Selecciona un tema y amplíalo para consultar el progreso de sus subtemas.</p>
-        <div class="grid md:grid-cols-2 gap-3 mb-4">
-          <label ${manyBlocks() ? '' : 'hidden'} class="text-xs font-bold text-slate-600">Bloque<select id="progressScope" class="block w-full mt-1.5 border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white font-semibold">${blockOptions(progressScope)}</select></label>
-          <label class="text-xs font-bold text-slate-600">Tema<select id="progressTopic" class="block w-full mt-1.5 border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white font-semibold">${progressTopics.map(topic => `<option value="${esc(topic)}" ${topic===progressTopic?'selected':''}>${topicVisual(topic)[0]} ${esc(topic)}</option>`).join('')}</select></label>
-        </div>
-        <div id="progressTopicPanel">${topicPanel(progressTopic)}</div>`)}
-
-      ${card(`
-        <h3 class="font-extrabold mb-4">Estado de tus preguntas</h3>
-        ${masteryBars(s)}
-        <p class="text-xs text-slate-400 mt-3">Una pregunta se considera <b>dominada</b> tras 3 aciertos seguidos con ≥80% de acierto histórico.</p>`)}
-      ${byType.length?card(`<h3 class="font-extrabold mb-4">Rendimiento por tipo de pregunta</h3><div class="space-y-3">${byType.map(([name,x])=>{const r=Math.round(100*x.correct/x.total);return `<div><div class="flex justify-between text-xs font-bold mb-1"><span>${esc(name)}</span><span>${r}% · ${x.total}</span></div>${bar(r,r>=80?'emerald':r>=60?'amber':'rose')}</div>`;}).join('')}</div>`):''}
-      ${exams.length?card(`<h3 class="font-extrabold mb-1">Últimos simulacros</h3><p class="text-xs text-slate-500 mb-4">Las respuestas en blanco no penalizan.</p><div class="space-y-2">${exams.map(x=>{const incorrect=x.incorrect??Math.max(0,(x.answered??x.total)-x.correct);const grade=x.grade??Math.max(0,(x.correct-incorrect/3)*10/x.total);return `<div class="flex justify-between border-b pb-2 text-sm"><span>${new Date(x.at).toLocaleDateString('es')} · ${esc(x.examType||'simulacro')}</span><b>${grade.toFixed(2)}/10 · ${x.correct}✓ ${incorrect}✕</b></div>`;}).join('')}</div>`):''}
-    </div>`;
-  const progressScopeEl = root.querySelector('#progressScope');
-  const progressTopicEl = root.querySelector('#progressTopic');
-  const progressPanelEl = root.querySelector('#progressTopicPanel');
-  const saveProgressPrefs = () => packs.setPref('progressPrefs', { scope:progressScope, topic:progressTopic });
-  const renderProgressTopic = () => { progressPanelEl.innerHTML = topicPanel(progressTopic); saveProgressPrefs(); };
-  progressScopeEl.onchange = () => {
-    progressScope = progressScopeEl.value;
-    progressTopics = topicsForScope(progressScope);
-    progressTopic = progressTopics[0];
-    progressTopicEl.innerHTML = progressTopics.map(topic => `<option value="${esc(topic)}">${topicVisual(topic)[0]} ${esc(topic)}</option>`).join('');
-    progressTopicEl.value = progressTopic;
-    renderProgressTopic();
-  };
-  progressTopicEl.onchange = () => { progressTopic = progressTopicEl.value; renderProgressTopic(); };
 }
 
 // ---------------------------------------------------------------- PROMPT GENERATOR
@@ -761,13 +674,14 @@ export async function help(root) {
       </div>
 
       ${section('🎓', 'En una frase', `
-        <p>QuizMaster es una app para <b>preparar exámenes tipo test de cualquier disciplina</b>. Incluye bancos clasificados, simulacros, explicación de fallos y repaso inteligente.</p>`)}
+        <p>QuizMaster es una app para <b>preparar exámenes tipo test de cualquier materia</b>. Incluye bancos clasificados, simulacros, explicación de fallos y repaso inteligente.</p>`)}
 
-      ${section('📚', 'Disciplinas y contraseñas', `
-        <p>Cada disciplina es un paquete de preguntas independiente, con su propio progreso. Pulsa el nombre de la disciplina (arriba) para cambiar de una a otra.</p>
+      ${section('📚', 'Temas, subtemas y contraseñas', `
+        <p>Cada tema (ADIF, Medicina…) es un paquete de preguntas independiente, con sus subtemas y su propio progreso. Pulsa el nombre del tema (arriba) para cambiar de uno a otro.</p>
         <ul class="list-disc ml-5 mt-2 space-y-1">
           <li>La <b>contraseña</b> se pide una sola vez por dispositivo. La primera vez hace falta conexión; después funciona sin internet.</li>
           <li>Si te piden de nuevo la contraseña, es que ha cambiado: solicita la nueva. <b>Tu progreso se conserva.</b></li>
+          <li>Algunos temas traen preguntas <b>opcionales</b>: actívalas o quítalas en Inicio o en Estudiar.</li>
           <li>En <b>Mis preguntas</b> puedes crear o importar las tuyas sin contraseña.</li>
         </ul>`)}
 
@@ -787,19 +701,19 @@ export async function help(root) {
           <div><dt class="font-bold">Estudiar</dt><dd class="text-slate-600">Eliges categoría, cuántas preguntas y el modo:
             <ul class="list-disc ml-5 mt-1">
               <li><b>Práctica</b>: te corrige al instante y te explica. Para aprender.</li>
-              <li><b>Examen</b>: no te dice nada hasta el final. Cada disciplina define cuánto restan los fallos; las respuestas en blanco no penalizan.</li>
+              <li><b>Examen</b>: no te dice nada hasta el final. Cada tema define cuánto restan los fallos; las respuestas en blanco no penalizan.</li>
               <li><b>Repaso inteligente</b>: solo lo que hoy toca según tu memoria.</li>
               <li><b>Puntos débiles</b>: solo lo que sueles fallar.</li>
             </ul>
           </dd></div>
           <div><dt class="font-bold">Banco</dt><dd class="text-slate-600">Tu almacén de preguntas. Aquí importas, creas, buscas, editas, borras y exportas.</dd></div>
-          <div><dt class="font-bold">Progreso</dt><dd class="text-slate-600">Tu tasa de acierto, tu racha de días y en qué temas cojeas.</dd></div>
-          <div><dt class="font-bold">Generador IA</dt><dd class="text-slate-600">Fabrica el texto que debes pegarle a una IA para que te escriba las preguntas con el formato exacto.</dd></div>
+          <div><dt class="font-bold">Progreso</dt><dd class="text-slate-600">Tu tasa de acierto, tu racha de días tus exámenes, tu rendimiento por subtema y qué te conviene hacer. Se actualiza en vivo, también si lo tienes abierto en otra pestaña.</dd></div>
+          <div><dt class="font-bold">IA</dt><dd class="text-slate-600"><b>Entender preguntas</b>: exporta tus fallos para que una IA, con tu teoría delante, te explique el porqué. <b>Generar preguntas</b>: fabrica el texto para que te escriba preguntas nuevas.</dd></div>
         </dl>`)}
 
       ${section('🤖', 'Cómo conseguir preguntas sin escribirlas', `
         <ol class="list-decimal ml-5 space-y-1">
-          <li>Ve a <b>Generador IA</b> y escribe tu tema (y pega tus apuntes si los tienes).</li>
+          <li>Ve a <b>IA → Generar preguntas</b> y escribe tu tema (y pega tus apuntes si los tienes).</li>
           <li>Pulsa <b>Copiar prompt</b>.</li>
           <li>Pégalo en ChatGPT, Claude o Gemini.</li>
           <li>Copia el bloque JSON que te devuelva.</li>
@@ -808,11 +722,11 @@ export async function help(root) {
         <p class="mt-2 text-slate-500 text-sm">Si la IA se equivoca de formato, la app te avisará y te dirá cuántas preguntas ha descartado.</p>`)}
 
       ${section('💾', '¿Dónde se guardan mis datos?', `
-        <p><b>En tu propio dispositivo</b>, en la memoria del navegador. No hay servidores, no hay cuentas y nadie más ve tus datos.</p>
+        <p><b>En tu propio dispositivo</b>, en la memoria del navegador. No hay servidores ni cuentas. Si varias personas usan el mismo dispositivo, cada una puede tener su <b>perfil</b> (el círculo de arriba).</p>
         <p class="mt-2">Consecuencias prácticas:</p>
         <ul class="list-disc ml-5 mt-1 space-y-1">
           <li>Todo funciona <b>sin internet</b>.</li>
-          <li>El progreso <b>no viaja solo</b> de tu móvil al ordenador. Para pasarlo: <b>Banco → Exportar → Copia de progreso</b>, desbloquea la misma disciplina en el otro dispositivo e importa allí el archivo. Se hace una copia por disciplina.</li>
+          <li>El progreso <b>no viaja solo</b> de tu móvil al ordenador. Para pasarlo: <b>Banco → Exportar → Copia de progreso</b>, desbloquea el mismo tema en el otro dispositivo e importa allí el archivo. Se hace una copia por tema y perfil.</li>
           <li>Si borras los datos de navegación o desinstalas, se pierden. <b>Exporta de vez en cuando.</b></li>
         </ul>
         ${mb ? `<p class="mt-3 text-xs text-slate-400">Ahora mismo ocupas <b>${mb} MB</b> de ${(u.quota / 1073741824).toFixed(1)} GB disponibles.</p>` : ''}`)}

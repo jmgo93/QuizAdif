@@ -78,22 +78,3 @@ export function download(filename, text, mime = 'application/json') {
   const a = Object.assign(document.createElement('a'), { href: url, download: filename });
   a.click(); URL.revokeObjectURL(url);
 }
-
-/** Barra de gráficos de barras apiladas en SVG puro (sin dependencias). */
-export function barChart(series, { height = 120 } = {}) {
-  const max = Math.max(1, ...series.map(d => d.correct + d.incorrect));
-  const w = 100 / series.length;
-  return `
-  <svg viewBox="0 0 100 ${height}" preserveAspectRatio="none" class="w-full" style="height:${height}px">
-    ${series.map((d, i) => {
-      const hc = (d.correct / max) * (height - 16), hi = (d.incorrect / max) * (height - 16);
-      const x = i * w + w * .18, bw = w * .64;
-      return `<rect x="${x}" y="${height - 12 - hc - hi}" width="${bw}" height="${hi}" fill="#fb7185" rx="0.6"/>
-              <rect x="${x}" y="${height - 12 - hc}" width="${bw}" height="${hc}" fill="#34d399" rx="0.6"/>`;
-    }).join('')}
-    <line x1="0" y1="${height - 12}" x2="100" y2="${height - 12}" stroke="#e2e8f0" stroke-width="0.5"/>
-  </svg>
-  <div class="flex justify-between text-[9px] text-slate-400 font-semibold mt-1">
-    <span>${esc(series[0]?.label ?? '')}</span><span>${esc(series.at(-1)?.label ?? '')}</span>
-  </div>`;
-}

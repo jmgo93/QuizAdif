@@ -4,11 +4,14 @@ import * as V from './views.js';
 import { buildQueue, startSession, startExamSession, renderSummary } from './quiz.js';
 import { toast, esc } from './ui.js';
 import * as packs from './packs.js';
+import { stats } from './views-stats.js';
+import { aiView } from './views-ai.js';
+import { paintProfileButton, profilesDialog } from './views-profiles.js';
 import { packsView } from './views-packs.js';
 
 const root = document.getElementById('app');
-const ROUTES = { home: V.home, study: V.study, bank: V.bank, stats: V.stats, prompt: V.prompt, help: V.help, packs: packsView };
-const FREE_ROUTES = ['packs', 'help', 'prompt']; // no necesitan una disciplina abierta
+const ROUTES = { home: V.home, study: V.study, bank: V.bank, stats, prompt: aiView, help: V.help, packs: packsView };
+const FREE_ROUTES = ['packs', 'help', 'prompt']; // no necesitan un tema abierto
 
 // Tamaño de letra global, persistente y disponible antes de abrir IndexedDB.
 const FONT_SCALES = [0.9, 1, 1.15, 1.3];
@@ -42,8 +45,13 @@ document.querySelector('[data-legal-accept]').onclick = () => {
 };
 legalDialog.addEventListener('click', e => { if (e.target === legalDialog) legalDialog.close(); });
 
+document.getElementById('btnProfile').onclick = profilesDialog;
+paintProfileButton();
+
 const ctx = {
   params: {},
+  route: null,   // vista en pantalla; null durante una sesión
+  live: null,    // la vista activa lo define si quiere refrescarse cuando cambian los datos
   go(route, params = {}) {
     const target = ROUTES[route] ? route : 'home';
     ctx.params = params;
@@ -57,19 +65,27 @@ const ctx = {
     if (!queue.length) return toast('No hay preguntas que cumplan ese filtro', 'warn');
     runSession(queue, cfg);
   },
+  async practiceIds(ids, cfg = {}) {
+    const all = await packs.allQuestions();
+    const queue = all.filter(q => ids.includes(q.id));
+    if (queue.length) runSession(queue, { ...cfg, mode: 'practice' });
+  },
 };
+db.onChange(() => ctx.live?.());
+let resizing;
+addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (ctx.route === 'stats') ctx.live?.(); }, 200); });
 
 function runSession(queue, cfg) {
+  ctx.route = ctx.live = null;
   markNav(null);
   window.scrollTo(0, 0);
   const runner = cfg.mode === 'exam' ? startExamSession : startSession;
   runner(root, queue, cfg, (s) => {
     window.scrollTo(0, 0);
     renderSummary(root, s, {
-      onRetryWrong: async (ids) => {
-        const all = await packs.questions();
-        runSession(all.filter(q => ids.includes(q.id)), { ...cfg, mode: 'practice' });
-      },
+      onRetryWrong: (ids) => ctx.practiceIds(ids, cfg),
+      onStats: () => ctx.go('stats', s.sessionId ? { exam: s.sessionId } : {}),
+      onAI: () => ctx.go('prompt', { source: s.sessionId ? `examen:${s.sessionId}` : 'pendientes' }),
       onHome: () => ctx.go('home'),
     });
   });
@@ -78,7 +94,8 @@ function runSession(queue, cfg) {
 async function paint(route) {
   if (!packs.active() && !FREE_ROUTES.includes(route)) route = 'packs';
   const p = packs.active();
-  document.getElementById('packLabel').textContent = p ? `${p.icon} ${p.name}` : '📚 Disciplinas';
+  document.getElementById('packLabel').textContent = p ? `${p.icon} ${p.name}` : '📚 Temas';
+  ctx.live = null; ctx.route = route;
   markNav(route);
   root.innerHTML = '<div class="text-center py-20 text-slate-300 font-bold">Cargando…</div>';
   try { await ROUTES[route](root, ctx); }
@@ -117,7 +134,7 @@ addEventListener('appinstalled', () => toast('App instalada 🎉'));
     fillLegal(entries);
     const relocked = await packs.refresh(entries);
     if (relocked.length) toast(`La contraseña de ${relocked.join(', ')} ha cambiado`, 'warn');
-  } catch (e) { console.warn('No se pudieron actualizar las disciplinas', e); }
+  } catch (e) { console.warn('No se pudieron actualizar los temas', e); }
   await packs.restoreActive();
   if (await db.requestPersistence()) document.getElementById('syncDot').textContent = '● Guardado local';
   if (!localStorage.getItem('quizadifDisclaimerSeen')) legalDialog.showModal();

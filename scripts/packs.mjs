@@ -30,7 +30,7 @@ try {
     const payload = { ...info, id, questions: questions.map(({ _file, importada, ...q }) => q) };
     const version = createHmac('sha256', Buffer.from(entry.key, 'base64')).update(JSON.stringify([payload, entry.passwords])).digest('hex').slice(0, 16);
     const file = `${id}.pack.json`, target = path.join(PACKS, file);
-    const publicInfo = { name: info.name, icon: info.icon, description: info.description, disclaimer: info.disclaimer, count: questions.length };
+    const publicInfo = { name: info.name, icon: info.icon, description: info.description, disclaimer: info.disclaimer, count: questions.length, subtopicCount: new Set(questions.map(q => q.topic)).size };
     if (existsSync(target) && (await readJson(target)).version === version) console.log(`= ${id}: sin cambios`);
     else {
       await writeFile(target, JSON.stringify(await sealPack(payload, { id, version, passwords: entry.passwords, key: entry.key, publicInfo })), 'utf8');

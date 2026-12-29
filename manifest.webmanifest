@@ -1,7 +1,7 @@
 {
   "name": "QuizMaster",
   "short_name": "QuizMaster",
-  "description": "Exámenes tipo test de distintas disciplinas con práctica, simulacros y repaso inteligente.",
+  "description": "Exámenes tipo test de distintos temas con práctica, simulacros y repaso inteligente.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
