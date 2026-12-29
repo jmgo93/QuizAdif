@@ -49,6 +49,7 @@ $('btnProfile').onclick = profilesDialog;
 paintProfileButton();
 
 let session = null; // { kind, leave() } mientras hay preguntas en pantalla
+window.quizBusy = () => Boolean(session || document.querySelector('dialog[open]')); // lo consulta index.html antes de recargar
 const ctx = {
   params: {},
   route: null,   // vista en pantalla; null durante una sesión

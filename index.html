@@ -20,6 +20,18 @@
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 })();
 </script>
+<script>
+// Al llegar una versión nueva se recarga una vez, salvo que el usuario ya esté haciendo algo.
+// Cubre también el paso desde versiones antiguas, que servían esta página con su código anterior.
+if (navigator.serviceWorker?.controller) {
+  const start = Date.now(); let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded || (window.quizBusy && (window.quizBusy() || Date.now() - start > 15000))) return;
+    reloaded = true; location.reload();
+  });
+  navigator.serviceWorker.getRegistration().then(r => r?.update()).catch(() => {});
+}
+</script>
 <script src="./vendor/tailwindcss.js"></script>
 <script>
 // Las utilidades de color de Tailwind apuntan a los roles de css/m3.css: así funcionan el modo claro y el oscuro.
@@ -55,7 +67,7 @@
   </div>
 </header>
 
-<main id="app" tabindex="-1"></main>
+<main id="app" tabindex="-1"><p class="text-center py-20" role="status">Cargando…</p></main>
 
 <div id="toast" role="status" popover="manual"></div>
 

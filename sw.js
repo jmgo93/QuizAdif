@@ -1,6 +1,6 @@
 // Service worker: app-shell offline y recordatorios. Sube CACHE al desplegar cambios.
 importScripts('./js/reminder-core.js');
-const CACHE = 'quizmaster-v25';
+const CACHE = 'quizmaster-v26';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/m3.css',
   './js/app.js', './js/db.js', './js/model.js', './js/quiz.js', './js/ui.js', './js/views.js', './js/visuals.js',
@@ -16,13 +16,15 @@ self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// Navegación → network-first (para recibir actualizaciones), resto → stale-while-revalidate.
+// La página y su código salen siempre de la misma caché: mezclar versiones rompería la app.
+// Una versión nueva se descarga entera al cambiar CACHE y entonces sustituye a la anterior.
 self.addEventListener('fetch', e => {
   const { request } = e;
   if (request.method !== 'GET') return;
+  const cached = async (key) => (await caches.open(CACHE)).match(key);
 
   if (request.mode === 'navigate') {
-    e.respondWith(fetch(request).catch(() => caches.match('./index.html')));
+    e.respondWith(cached('./index.html').then(hit => hit ?? fetch(request)));
     return;
   }
   // Paquetes → network-first: siempre la versión vigente; la copia permite desbloquear sin conexión si ya se descargó.
@@ -30,18 +32,10 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(request).then(res => {
       if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(c => c.put(request, copy))); }
       return res;
-    }).catch(async () => (await caches.match(request)) ?? Response.error()));
+    }).catch(async () => (await cached(request)) ?? Response.error()));
     return;
   }
-  e.respondWith(
-    caches.match(request).then(hit => {
-      const net = fetch(request).then(res => {
-        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(request, copy)); }
-        return res;
-      }).catch(() => hit);
-      return hit || net;
-    })
-  );
+  e.respondWith(cached(request).then(hit => hit ?? fetch(request)));
 });
 
 // ---- Recordatorios: los guarda js/reminders.js, uno por perfil ----
