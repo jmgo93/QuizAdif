@@ -5,18 +5,26 @@
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "launch_handler": { "client_mode": "focus-existing" },
   "orientation": "any",
-  "background_color": "#f8fafc",
-  "theme_color": "#312e81",
+  "background_color": "#fcf8ff",
+  "theme_color": "#fcf8ff",
   "lang": "es",
+  "dir": "ltr",
   "categories": ["education", "productivity"],
   "icons": [
     { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
+  "screenshots": [
+    { "src": "./icons/captura-movil.png", "sizes": "780x1560", "type": "image/png", "form_factor": "narrow", "label": "Crear un examen en tres pasos" },
+    { "src": "./icons/captura-escritorio.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "Exámenes y formas de practicar en el ordenador" }
+  ],
   "shortcuts": [
-    { "name": "Repaso de hoy", "url": "./index.html#/study", "description": "Repasar lo pendiente" },
-    { "name": "Banco de preguntas", "url": "./index.html#/bank" }
+    { "name": "Crear un examen", "url": "./index.html#/wizard", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Estudiar", "url": "./index.html#/study", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Mi progreso", "url": "./index.html#/stats", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

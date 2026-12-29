@@ -8,12 +8,31 @@ Cada disciplina es un **paquete cifrado** con su contraseña (o varias), sus sub
 
 ## Para quien estudia
 
+- **Examen rápido.** Tres preguntas (qué, cuántas y cómo) y empieza.
+- **Examen a medida.** Subtemas, reparto entre ellos, tipo y estado de las preguntas, penalización, nota de corte, límite de tiempo y si se puede volver atrás. Se puede guardar para repetirlo.
+- **Recordatorios.** La app pide permiso y avisa a la hora y los días elegidos, solo si ese día aún no se ha practicado («Llevas 3 días sin practicar»). Ver [Límites de los recordatorios](#límites-de-los-recordatorios).
 - **Perfiles.** Cada persona tiene su progreso, sus estadísticas y sus temas desbloqueados. Se guardan solo en ese dispositivo y no llevan contraseña: separan datos, no los protegen.
 - **Progreso en vivo.** Notas de los simulacros, actividad diaria, rendimiento por subtema y recomendaciones sobre qué trabajar. Se actualiza al responder, también si el panel está abierto en otra pestaña.
 - **Revisión de exámenes.** Cada simulacro queda guardado y se puede abrir para ver qué se respondió.
 - **Entender los errores con IA.** En **IA → Entender preguntas** se eligen las preguntas (fallos, un examen, un subtema…) y la app prepara un texto para pegarlo en ChatGPT, Claude, Gemini o NotebookLM junto con la teoría. Hay tres modos: explicar el porqué, hacer de tutor o comprobar las respuestas. En el último, la IA devuelve un JSON que se pega en la app para guardar las explicaciones junto a cada pregunta.
 
 La app no envía nada a ninguna IA: es el usuario quien copia el texto. La IA puede equivocarse, así que sus explicaciones deben contrastarse con la teoría.
+
+### Límites de los recordatorios
+
+La app no tiene servidor, así que no son notificaciones *push* enviadas desde fuera:
+
+| Situación | Aviso |
+|---|---|
+| App abierta o minimizada | A la hora elegida |
+| App cerrada, instalada con Chrome o Edge (Android, ordenador) | Cuando el navegador despierta a la app (*Periodic Background Sync*); puede retrasarse horas o no llegar |
+| App cerrada en iPhone, Safari o Firefox | No llega |
+
+Para una hora fija en cualquier dispositivo está **Ajustes → Añadir a mi calendario**, que crea una cita repetida con alarma. Los avisos puntuales con la app cerrada exigirían un servidor de *Web Push*.
+
+### Instalar
+
+Botón **Instalar** (arriba o en Ajustes). Crea el icono en el móvil o un acceso directo en el ordenador y funciona sin conexión. En iPhone: Safari → Compartir → Añadir a pantalla de inicio.
 
 ## Añadir una disciplina
 
@@ -84,11 +103,16 @@ npm run packs                                       # aplica los cambios
 
 ```
 index.html, sw.js, manifest.webmanifest   Shell y PWA
+css/m3.css           Sistema visual basado en Material 3 (colores claro/oscuro, formas y componentes)
 js/packs.js          Catálogo, desbloqueo, actualización y disciplina activa
 js/pack-crypto.js    Cifrado (compartido por la app y los scripts)
 js/db.js             IndexedDB
 js/model.js          Preguntas, repetición espaciada (SM-2 simplificado) y métricas
 js/profiles.js       Perfiles locales
+js/exam-config.js    Exámenes configurables: filtros, reparto y reglas
+js/reminders.js, reminder-core.js   Recordatorios (el segundo lo comparte el service worker)
+js/install.js        Instalación como app
+js/icons.js          Iconos Material Symbols
 js/quiz.js           Sesiones y simulacros
 js/analytics.js      Estadísticas y recomendaciones
 js/charts.js         Gráficos
@@ -117,4 +141,4 @@ GitHub Pages desde `main` / `(root)`. Si cambias archivos de la app (no de `pack
 
 ## Licencia
 
-MIT
+MIT. Incluye la fuente Roboto Flex (SIL OFL 1.1, `vendor/roboto-flex.LICENSE.txt`) y Material Symbols (Apache 2.0).

@@ -2,17 +2,18 @@
 // La copia de progreso no incluye el contenido de los paquetes con contraseña.
 import * as db from './db.js';
 import * as packs from './packs.js';
+import { cleanExam } from './exam-config.js';
 import { dedupeKey, extractQuestions, normalizeQuestion } from './model.js';
 
 const BACKUP = 'quiz-progreso/1';
 export const isBackup = (d) => d?.format === BACKUP;
 
 export async function buildBackup() {
-  const [qs, attempts, sessions] = await Promise.all([packs.allQuestions(), packs.attempts(), packs.sessions()]);
+  const [qs, attempts, sessions, exams] = await Promise.all([packs.allQuestions(), packs.attempts(), packs.sessions(), packs.myExams()]);
   return {
     format: BACKUP, packId: packs.active().id, packName: packs.active().name, exportedAt: Date.now(),
     progress: qs.filter(q => q.bundled && (q.hist.seen || q.bookmarked || q.aiNote)).map(({ id, srs, hist, bookmarked, mistakeDebt, aiNote }) => ({ id, srs, hist, bookmarked, mistakeDebt, aiNote })),
-    questions: qs.filter(q => !q.bundled), attempts, sessions,
+    questions: qs.filter(q => !q.bundled), attempts, sessions, exams,
   };
 }
 
@@ -62,6 +63,10 @@ export async function importData(data) {
     const have = new Set((await packs[store]()).map(key));
     const fresh = (data[store] ?? []).filter(x => Number.isFinite(x?.at) && !have.has(key(x))).map(({ id, ...x }) => ({ ...x, packId: pack.id }));
     if (fresh.length) await db.putMany(store, fresh);
+  }
+  if (Array.isArray(data.exams)) {
+    const mine = await packs.myExams(), have = new Set(mine.map(e => e.id));
+    await packs.setMyExams([...mine, ...data.exams.filter(e => e?.id && !have.has(e.id)).map(cleanExam)]);
   }
   return out;
 }

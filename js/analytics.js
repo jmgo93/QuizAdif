@@ -95,38 +95,38 @@ export function recommendations({ questions, attempts, sessions, exams = [] }, n
   const out = [], real = answered(attempts), topics = topicStats(questions, attempts);
   const add = (priority, id, icon, title, why, label, action) => out.push({ priority, id, icon, title, why, label, action });
   if (real.length < 20) {
-    if (questions.length) add(100, 'datos', '🌱', 'Haz una primera ronda de 20 preguntas', `Llevas ${real.length} respuestas: con 20 ya se puede empezar a orientar tu estudio.`, 'Practicar', { study: { mode: 'practice', state: 'new', limit: 20 } });
+    if (questions.length) add(100, 'datos', 'school', 'Haz una primera ronda de 20 preguntas', `Llevas ${real.length} respuestas: con 20 ya se puede empezar a orientar tu estudio.`, 'Practicar', { study: { mode: 'practice', state: 'new', limit: 20 } });
     return out;
   }
   const s = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const repeated = failedQuestions(questions, attempts, 2).filter(x => x.q.mistakeDebt > 0);
-  if (repeated.length >= 3) add(95, 'repetidos', '🧩', `Entiende ${repeated.length} errores que se repiten`, 'Has fallado estas preguntas dos o más veces: repetirlas no basta, falta comprender el porqué. Llévalas a la IA junto con tu teoría.', 'Estudiar con IA', { ai: 'repetidas' });
+  if (repeated.length >= 3) add(95, 'repetidos', 'extension', `Entiende ${repeated.length} errores que se repiten`, 'Has fallado estas preguntas dos o más veces: repetirlas no basta, falta comprender el porqué. Llévalas a la IA junto con tu teoría.', 'Estudiar con IA', { ai: 'repetidas' });
 
   const weak = topics.filter(t => t.answers >= MIN_ANSWERS && t.rate < PASS_RATE).slice(0, 3);
-  weak.forEach((t, i) => add(90 - i * 3, `flojo:${t.topic}`, '🎯', `Refuerza «${t.topic}»`, `${t.rate} % de acierto en ${t.answers} respuestas${t.pending ? `, con ${s(t.pending, 'fallo pendiente', 'fallos pendientes')}` : ''}. El objetivo es superar el ${PASS_RATE} %.`, 'Practicar este subtema', { study: { mode: 'practice', topic: t.topic, limit: 20 } }));
+  weak.forEach((t, i) => add(90 - i * 3, `flojo:${t.topic}`, 'target', `Refuerza «${t.topic}»`, `${t.rate} % de acierto en ${t.answers} respuestas${t.pending ? `, con ${s(t.pending, 'fallo pendiente', 'fallos pendientes')}` : ''}. El objetivo es superar el ${PASS_RATE} %.`, 'Practicar este subtema', { study: { mode: 'practice', topic: t.topic, limit: 20 } }));
 
   const pending = questions.filter(q => (q.mistakeDebt ?? 0) > 0).length;
-  if (pending) add(pending >= 10 ? 88 : 70, 'pendientes', '🔁', `Recupera ${s(pending, 'fallo pendiente', 'fallos pendientes')}`, 'Cada fallo se da por recuperado tras dos aciertos.', 'Repasar fallos', { study: { mode: 'practice', state: 'mistakes', limit: 20 } });
+  if (pending) add(pending >= 10 ? 88 : 70, 'pendientes', 'replay', `Recupera ${s(pending, 'fallo pendiente', 'fallos pendientes')}`, 'Cada fallo se da por recuperado tras dos aciertos.', 'Repasar fallos', { study: { mode: 'practice', state: 'mistakes', limit: 20 } });
 
   const falling = topics.find(t => t.trend !== null && t.trend <= -15 && !weak.includes(t));
-  if (falling) add(75, 'bajada', '📉', `Vigila «${falling.topic}»`, `Tus últimas 20 respuestas bajan ${-falling.trend} puntos respecto a las anteriores.`, 'Repasar', { study: { mode: 'practice', topic: falling.topic, limit: 15 } });
+  if (falling) add(75, 'bajada', 'warning', `Vigila «${falling.topic}»`, `Tus últimas 20 respuestas bajan ${-falling.trend} puntos respecto a las anteriores.`, 'Repasar', { study: { mode: 'practice', topic: falling.topic, limit: 15 } });
 
   const due = questions.filter(q => q.hist.seen && isDue(q, now) && !(q.mistakeDebt > 0)).length;
-  if (due >= 5) add(65, 'repaso', '🧠', `Repasa ${due} preguntas antes de olvidarlas`, 'Ya las acertaste y hoy vence su repaso espaciado.', 'Repaso inteligente', { study: { mode: 'practice', state: 'due', limit: 20 } });
+  if (due >= 5) add(65, 'repaso', 'psychology', `Repasa ${due} preguntas antes de olvidarlas`, 'Ya las acertaste y hoy vence su repaso espaciado.', 'Repaso inteligente', { study: { mode: 'practice', state: 'due', limit: 20 } });
 
   const history = examHistory(sessions), last3 = history.slice(-3);
   if (last3.length >= 2) {
     const lost = last3.reduce((n, e) => n + (e.penalty ? e.incorrect / e.penalty * 10 / e.total : 0), 0) / last3.length;
-    if (lost >= 1) add(72, 'penalizacion', '⚖️', 'Controla la penalización en los simulacros', `En los últimos ${last3.length}, los fallos te han restado ${lost.toFixed(1).replace('.', ',')} puntos sobre 10 de media. Si no puedes descartar ninguna opción, valora dejarla en blanco.`, 'Hacer un simulacro', { exam: exams.at(-1)?.id });
+    if (lost >= 1) add(72, 'penalizacion', 'balance', 'Controla la penalización en los simulacros', `En los últimos ${last3.length}, los fallos te han restado ${lost.toFixed(1).replace('.', ',')} puntos sobre 10 de media. Si no puedes descartar ninguna opción, valora dejarla en blanco.`, 'Hacer un simulacro', { exam: exams.at(-1)?.id });
   }
-  if (exams.length && real.length >= 100 && (!history.length || now - history.at(-1).at > 14 * DAY)) add(60, 'simulacro', '⏱️', history.length ? 'Toca otro simulacro' : 'Haz tu primer simulacro', history.length ? `El último fue hace ${Math.round((now - history.at(-1).at) / DAY)} días.` : `Con ${real.length} respuestas ya puedes medirte en condiciones de examen.`, 'Hacer simulacro', { exam: exams.at(-1).id });
+  if (exams.length && real.length >= 100 && (!history.length || now - history.at(-1).at > 14 * DAY)) add(60, 'simulacro', 'timer', history.length ? 'Toca otro simulacro' : 'Haz tu primer simulacro', history.length ? `El último fue hace ${Math.round((now - history.at(-1).at) / DAY)} días.` : `Con ${real.length} respuestas ya puedes medirte en condiciones de examen.`, 'Hacer simulacro', { exam: exams.at(-1).id });
 
   const unseen = topics.filter(t => t.seen === 0 && t.total);
-  if (unseen.length) add(55, 'sin-empezar', '🗺️', `Empieza «${unseen[0].topic}»`, `${unseen.length === 1 ? 'Es el único subtema' : `Es uno de los ${unseen.length} subtemas`} que aún no has tocado (${unseen[0].total} preguntas).`, 'Empezar', { study: { mode: 'practice', topic: unseen[0].topic, limit: 15 } });
+  if (unseen.length) add(55, 'sin-empezar', 'flag', `Empieza «${unseen[0].topic}»`, `${unseen.length === 1 ? 'Es el único subtema' : `Es uno de los ${unseen.length} subtemas`} que aún no has tocado (${unseen[0].total} preguntas).`, 'Empezar', { study: { mode: 'practice', topic: unseen[0].topic, limit: 15 } });
 
   const practice = real.filter(a => a.mode !== 'exam' && a.correct).slice(-50), doubts = practice.filter(a => a.grade === 1).length;
-  if (practice.length >= 20 && doubts / practice.length >= 0.3) add(50, 'dudas', '🤔', 'Afianza lo que aciertas con dudas', `Dudaste en el ${pct(doubts, practice.length)} % de tus últimos aciertos: en un examen, esos puntos son frágiles.`, 'Estudiar con IA', { ai: 'dudadas' });
+  if (practice.length >= 20 && doubts / practice.length >= 0.3) add(50, 'dudas', 'lightbulb', 'Afianza lo que aciertas con dudas', `Dudaste en el ${pct(doubts, practice.length)} % de tus últimos aciertos: en un examen, esos puntos son frágiles.`, 'Estudiar con IA', { ai: 'dudadas' });
 
-  if (!out.length) add(10, 'bien', '🏆', 'Vas muy bien: sigue ampliando', `Has visto ${questions.filter(q => mastery(q).key !== 'new').length} de ${questions.length} preguntas.`, 'Preguntas nuevas', { study: { mode: 'practice', state: 'new', limit: 20 } });
+  if (!out.length) add(10, 'bien', 'trophy', 'Vas muy bien: sigue ampliando', `Has visto ${questions.filter(q => mastery(q).key !== 'new').length} de ${questions.length} preguntas.`, 'Preguntas nuevas', { study: { mode: 'practice', state: 'new', limit: 20 } });
   return out.sort((a, b) => b.priority - a.priority);
 }

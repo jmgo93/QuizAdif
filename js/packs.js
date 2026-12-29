@@ -23,6 +23,10 @@ const meta = (k) => `${k}:${current?.id}`;
 export const getPref = (k, fallback) => db.getMeta(meta(k), fallback);
 export const setPref = (k, v) => db.setMeta(meta(k), v);
 
+/** Exámenes configurados por el usuario en este tema. */
+export const myExams = () => getPref('misExamenes', []);
+export const setMyExams = (list) => setPref('misExamenes', list);
+
 /** Todas las preguntas del tema, incluidas las colecciones que el usuario no ha activado. */
 export const allQuestions = () => db.getAllBy('questions', 'packId', current.id);
 /** Preguntas en uso: las del usuario más las de las colecciones activas. */

@@ -1,6 +1,6 @@
 // Gráficos SVG sin dependencias, con detalle al pasar el ratón, tocar o enfocar con el teclado.
-// Azul y rojo validados para daltonismo; el color nunca es la única pista (hay leyenda, etiquetas o tabla).
-export const COLOR = { ok: '#2a78d6', bad: '#e34948', grid: '#e7e7e7', axis: '#c2c2c2', ink: '#191919', soft: '#666666' };
+// Los colores están en css/m3.css. Azul y rojo validados para daltonismo en claro y oscuro; el color nunca es la única pista (hay leyenda, etiquetas o tabla).
+export const COLOR = { ok: 'var(--chart-ok)', bad: 'var(--chart-bad)', grid: 'var(--chart-grid)', axis: 'var(--chart-axis)', ink: 'rgb(var(--on-surface))', soft: 'var(--chart-soft)' };
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, text) => {
   const n = document.createElementNS(NS, tag);
@@ -38,10 +38,21 @@ function hit(svg, x, y, w, h, title, rows, { onEnter, onLeave, onClick } = {}) {
   for (const t of ['pointerleave', 'blur']) r.addEventListener(t, off);
   svg.append(r);
 }
+/** Redibuja si cambia el ancho: girar el móvil, redimensionar o estilos que llegan después del primer pintado. */
+function responsive(draw) {
+  return (box, ...args) => {
+    let width = box.clientWidth; draw(box, ...args);
+    const watch = new ResizeObserver(() => {
+      if (!box.isConnected) return watch.disconnect();
+      if (box.clientWidth && box.clientWidth !== width) { width = box.clientWidth; hideTip(); draw(box, ...args); }
+    });
+    watch.observe(box);
+  };
+}
 function frame(box, height, label) {
   const width = Math.max(260, box.clientWidth);
   const svg = el('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'group', 'aria-label': label });
-  svg.style.cssText = 'display:block;max-width:100%;font:11px system-ui,sans-serif';
+  svg.style.cssText = 'display:block;max-width:100%;font:12px "Roboto Flex",system-ui,sans-serif';
   box.replaceChildren(svg);
   return { svg, width };
 }
@@ -49,7 +60,8 @@ const tick = (svg, x, y, text, anchor = 'end') => svg.append(el('text', { x, y, 
 const line = (svg, x1, y1, x2, y2, stroke = COLOR.grid, extra = {}) => svg.append(el('line', { x1, y1, x2, y2, stroke, 'stroke-width': 1, ...extra }));
 
 /** Evolución de la nota (0-10). points: [{ at, grade, name, correct, incorrect, blank }] */
-export function gradeChart(box, points, { pass = 5, onPick } = {}) {
+export const gradeChart = responsive(drawGrade);
+function drawGrade(box, points, { pass = 5, onPick } = {}) {
   const H = 220, L = 28, R = 40, T = 14, B = 26, { svg, width } = frame(box, H, 'Evolución de la nota de los simulacros');
   const y = (g) => T + (H - T - B) * (1 - g / 10), x = (i) => (points.length === 1 ? (L + width - R) / 2 : L + 10 + (width - L - R - 10) * i / (points.length - 1));
   for (const g of [0, 2.5, 5, 7.5, 10]) { line(svg, L, y(g), width - R, y(g), g ? COLOR.grid : COLOR.axis); tick(svg, L - 6, y(g) + 4, num(g, g % 1 ? 1 : 0)); }
@@ -58,7 +70,7 @@ export function gradeChart(box, points, { pass = 5, onPick } = {}) {
   const cross = el('line', { y1: T, y2: H - B, stroke: COLOR.axis, visibility: 'hidden' }); svg.append(cross);
   svg.append(el('polyline', { points: points.map((p, i) => `${x(i)},${y(p.grade)}`).join(' '), fill: 'none', stroke: COLOR.ok, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
   const date = (p) => new Date(p.at).toLocaleDateString('es', { day: '2-digit', month: '2-digit' });
-  points.forEach((p, i) => svg.append(el('circle', { cx: x(i), cy: y(p.grade), r: points.length > 25 ? 3 : 4.5, fill: COLOR.ok, stroke: '#fff', 'stroke-width': 2 })));
+  points.forEach((p, i) => svg.append(el('circle', { cx: x(i), cy: y(p.grade), r: points.length > 25 ? 3 : 4.5, fill: COLOR.ok, stroke: 'var(--chart-surface)', 'stroke-width': 2 })));
   const last = points.at(-1);
   svg.append(el('text', { x: x(points.length - 1) + 9, y: y(last.grade) + 4, fill: COLOR.ink, 'font-weight': 700 }, num(last.grade)));
   tick(svg, x(0), H - 8, date(points[0]), points.length === 1 ? 'middle' : 'start');
@@ -70,7 +82,8 @@ export function gradeChart(box, points, { pass = 5, onPick } = {}) {
 }
 
 /** Aciertos y fallos por día o semana. */
-export function activityChart(box, series) {
+export const activityChart = responsive(drawActivity);
+function drawActivity(box, series) {
   const H = 190, L = 34, R = 6, T = 10, B = 24, { svg, width } = frame(box, H, 'Respuestas por fecha');
   const top = Math.max(4, ...series.map(d => d.correct + d.incorrect)), pow = 10 ** Math.floor(Math.log10(top / 2)), step = [1, 2, 5, 10].map(n => Math.max(1, n * pow)).find(s => s * 4 >= top), max = Math.ceil(top / step) * step;
   const y = (v) => T + (H - T - B) * (1 - v / max), band = (width - L - R) / series.length, bw = Math.min(24, Math.max(2, band - 2));

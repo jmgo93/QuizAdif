@@ -4,19 +4,22 @@ import {
   normalizeQuestion, resetProgress, blankQuestion, summarize,
   streakDays, mastery, isDue, relTime, clamp,
 } from './model.js';
-import { h, esc, btn, card, stat, bar, empty, toast, copy, download, confirmDialog } from './ui.js';
+import { esc, btn, iconBtn, card, stat, bar, empty, icon, modal, pageTitle, switchRow, tile, toast, copy, download, confirmDialog } from './ui.js';
 import { topicVisual, categoryIcon } from './visuals.js';
 import * as packs from './packs.js';
 import { buildBackup, importData, ownQuestions } from './transfer.js';
 import { isSealed } from './pack-crypto.js';
 import { examReady, examSize } from './quiz.js';
 import { recommendations } from './analytics.js';
+import { myExamsSection } from './views-exam.js';
+import { idleDays } from './reminders.js';
+import { activeProfile } from './profiles.js';
 import { recommendationCard, runAction } from './views-stats.js';
 
 /** Interruptores de las colecciones opcionales del tema (p. ej. el banco anterior de ADIF). */
 async function collectionToggles() {
   const list = (await packs.collections()).filter(c => c.optional && c.count);
-  return list.map(c => `<label class="flex items-start gap-3 cursor-pointer"><input type="checkbox" data-collection="${esc(c.id)}" ${c.on ? 'checked' : ''} class="w-5 h-5 mt-0.5 accent-indigo-600 shrink-0"><span class="text-sm"><b>Incluir «${esc(c.name)}»</b> (${c.count})${c.description ? `<span class="block text-xs text-slate-500">${esc(c.description)}</span>` : ''}</span></label>`).join('');
+  return list.map(c => switchRow(`Incluir «${esc(c.name)}»`, `${c.count} preguntas${c.description ? `. ${esc(c.description)}` : ''}`, `data-collection="${esc(c.id)}"`, c.on)).join('');
 }
 const bindCollections = (root, ctx, route) => root.querySelectorAll('[data-collection]').forEach(i => i.onchange = async () => {
   await packs.setCollection(i.dataset.collection, i.checked);
@@ -37,81 +40,55 @@ export async function home(root, ctx) {
   const recs = recommendations({ questions: qs, attempts, sessions: await packs.sessions(), exams: packs.exams() }).slice(0, 2);
 
   if (!qs.length) {
-    root.innerHTML = `
-      <div class="fade-in max-w-xl mx-auto">
-        ${card(`
-          <div class="text-center py-4">
-            <div class="text-5xl mb-4">👋</div>
-            <h1 class="text-2xl font-extrabold mb-2">${esc(packs.active().icon)} ${esc(packs.active().name)}</h1>
-            <p class="text-slate-500 text-sm mb-7 leading-relaxed">Aquí todavía no hay preguntas. Añade las tuyas para estudiar con tests, repetir lo que fallas en el momento justo y medir tu progreso.</p>
-            <div class="flex flex-col gap-2">
-              ${btn('📥 Importar preguntas (JSON)', 'data-nav="bank"').replace('py-2.5', 'py-3.5')}
-              ${btn('✍️ Crear mi primera pregunta', 'data-new', 'ghost').replace('py-2.5', 'py-3.5')}
-              ${btn('🤖 Generar preguntas con IA', 'data-nav="prompt"', 'ghost').replace('py-2.5', 'py-3.5')}
-              ${btn('📚 Cambiar de tema', 'data-nav="packs"', 'ghost').replace('py-2.5', 'py-3.5')}
-              ${btn('📘 ¿Cómo funciona esto?', 'data-nav="help"', 'ghost').replace('py-2.5', 'py-3.5')}
-            </div>
-          </div>`)}
-      </div>`;
+    root.innerHTML = `<div class="fade-in max-w-xl mx-auto space-y-3">
+      ${empty(packs.active().name, 'Aquí todavía no hay preguntas. Añade las tuyas para estudiar con tests, repetir lo que fallas en el momento justo y medir tu progreso.')}
+      ${tile({ ic: 'edit', title: 'Crear mi primera pregunta', attrs: 'data-new', tone: 'primary' })}
+      ${tile({ ic: 'upload', title: 'Importar preguntas', desc: 'Desde un archivo JSON', attrs: 'data-nav="bank"' })}
+      ${tile({ ic: 'auto_awesome', title: 'Generar preguntas con IA', attrs: 'data-nav="prompt"' })}
+      ${tile({ ic: 'category', title: 'Cambiar de tema', attrs: 'data-nav="packs"' })}
+    </div>`;
     root.querySelector('[data-new]').onclick = () => ctx.go('bank', { edit: 'new' });
     return;
   }
 
-  const dueNow = s.due;
+  const due = qs.filter(q => q.hist.seen && isDue(q)).length, fresh = s.byMastery.new, pending = qs.filter(q => (q.mistakeDebt ?? 0) > 0).length;
+  const idle = idleDays(await db.lastAttemptAt()), name = activeProfile().name, plural = (n) => (n === 1 ? '' : 's');
+  const hero = due ? ['Repaso de hoy', `${due} pregunta${plural(due)} por repasar`, 'Repásalas ahora, justo antes de olvidarlas.', 'Empezar repaso', { mode: 'review', limit: 20 }]
+    : fresh ? [attempts.length ? 'Repaso al día' : 'Primer paso', attempts.length ? 'Avanza con preguntas nuevas' : 'Empieza con 10 preguntas', `Te quedan ${fresh.toLocaleString('es')} por descubrir.`, 'Empezar', { mode: 'practice', state: 'new', limit: 10 }]
+      : ['Repaso al día', 'No hay nada pendiente', 'Haz un simulacro para medirte o practica libremente.', 'Práctica libre', { mode: 'practice', limit: 20 }];
   root.innerHTML = `
-    <div class="fade-in space-y-5">
-      <div class="flex items-center justify-between gap-3">
-        <h1 class="text-xl font-extrabold min-w-0 truncate">${esc(packs.active().icon)} ${esc(packs.active().name)}</h1>
-        <button data-nav="packs" class="shrink-0 text-xs font-bold text-brand-600 hover:underline">Cambiar de tema</button>
-      </div>
-      ${dueNow ? `
-      <div class="bg-gradient-to-br from-brand-600 to-brand-900 text-white rounded-2xl p-5 md:p-6 shadow-lg">
-        <div class="flex items-center justify-between gap-4">
-          <div>
-            <p class="text-indigo-200 text-xs font-bold uppercase tracking-wider">Repaso de hoy</p>
-            <h2 class="text-2xl font-extrabold mt-0.5">${dueNow} pregunta${dueNow > 1 ? 's' : ''} lista${dueNow > 1 ? 's' : ''}</h2>
-            <p class="text-indigo-200 text-sm mt-1">Repásalas ahora para fijarlas en tu memoria.</p>
-          </div>
-          <div class="text-4xl">🧠</div>
+    <div class="fade-in space-y-6">
+      ${pageTitle(/^Usuario \d+$/.test(name) ? 'Hola' : `Hola, ${esc(name)}`, `${esc(packs.active().name)} · ${s.totalQuestions.toLocaleString('es')} preguntas`)}
+      ${idle >= 2 ? `<div class="card-flat flex items-center gap-4"><span class="badge tertiary">${icon('notifications_active')}</span><p class="flex-1"><b>Llevas ${idle} días sin practicar.</b> <span class="text-variant">Con 10 preguntas retomas el ritmo.</span></p></div>` : ''}
+      <div class="grid lg:grid-cols-5 gap-4">
+        <section class="hero lg:col-span-3 flex flex-col">
+          <p class="text-sm font-medium">${hero[0]}</p><h2 class="text-3xl leading-tight mt-1">${hero[1]}</h2><p class="mt-2 mb-6 flex-1">${hero[2]}</p>
+          <div>${btn(`${icon('play_arrow')}${hero[3]}`, 'data-hero', 'primary', 'btn-lg w-full sm:w-auto sm:px-8')}</div>
+        </section>
+        <div class="lg:col-span-2 grid gap-3">
+          ${tile({ ic: 'quiz', title: 'Crear un examen', desc: 'Tres preguntas y empiezas', attrs: 'data-nav="wizard"', tone: 'primary' })}
+          ${tile({ ic: 'timer', title: 'Simulacro completo', desc: `${examSize(packs.exams().at(-1))} preguntas, con nota`, attrs: 'data-exam' })}
+          ${pending ? tile({ ic: 'replay', title: 'Recuperar fallos', desc: `${pending} pendiente${plural(pending)}`, attrs: 'data-pending', tone: 'tertiary' }) : tile({ ic: 'school', title: 'Más formas de estudiar', attrs: 'data-nav="study"' })}
         </div>
-        <button data-review class="mt-4 w-full bg-white text-brand-700 font-extrabold py-3 rounded-xl active:scale-[.98] transition">Empezar repaso →</button>
-      </div>` : `
-      <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center">
-        <div class="text-3xl mb-1">✅</div>
-        <p class="font-extrabold text-emerald-800">Repaso al día</p>
-        <p class="text-emerald-700 text-sm">No hay preguntas pendientes. Puedes practicar libremente.</p>
-      </div>`}
-
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        ${stat(s.totalQuestions, 'Preguntas', 'slate')}
-        ${stat(`${s.rate}%`, 'Tasa acierto', 'emerald')}
-        ${stat(s.byMastery.weak, 'Débiles', 'rose')}
-        ${stat(`${streak}d`, 'Racha', 'amber')}
       </div>
-
-      ${recs.length ? card(`<h3 class="font-extrabold">Qué hacer ahora</h3><ul>${recs.map(recommendationCard).join('')}</ul>`) : ''}
-      ${toggles ? card(`<h3 class="font-extrabold mb-3">Preguntas del tema</h3>${toggles}`) : ''}
-
-      <div class="grid md:grid-cols-2 gap-4">
-        ${card(`
-          <h3 class="font-extrabold mb-3">Empezar a estudiar</h3>
-          <div class="flex flex-col gap-2">
-            ${btn('🎯 Práctica libre', 'data-nav="study"').replace('py-2.5', 'py-3')}
-            ${btn('⏱️ Simulacro de examen', 'data-exam', 'amber').replace('py-2.5', 'py-3')}
-            ${s.byMastery.weak ? btn(`🔥 Reforzar mis ${s.byMastery.weak} puntos débiles`, 'data-weak', 'ghost').replace('py-2.5', 'py-3') : ''}
-          </div>`)}
-        ${card(`
-          <h3 class="font-extrabold mb-3">Tu dominio</h3>
-          ${masteryBars(s)}
-          <button data-nav="stats" class="text-xs font-bold text-brand-600 mt-4 hover:underline">Ver progreso detallado →</button>`)}
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        ${stat(attempts.length ? `${s.rate} %` : '—', 'Acierto')}${stat(`${streak} ${streak === 1 ? 'día' : 'días'}`, 'Racha')}${stat(s.studied.toLocaleString('es'), 'Preguntas vistas')}${stat(s.byMastery.mastered.toLocaleString('es'), 'Dominadas')}
+      </div>
+      <div class="grid lg:grid-cols-2 gap-4 items-start">
+        ${recs.length ? card(`<h2 class="text-lg font-medium">Qué hacer ahora</h2><ul>${recs.map(recommendationCard).join('')}</ul>`) : ''}
+        <div class="space-y-4">
+          ${card(`<h2 class="text-lg font-medium mb-4">Tu dominio</h2>${masteryBars(s)}${btn('Ver mi progreso', 'data-nav="stats"', 'text', '!px-3 -ml-3 mt-2')}`)}
+          ${toggles ? card(`<h2 class="text-lg font-medium mb-1">Preguntas del tema</h2>${toggles}`) : ''}
+        </div>
       </div>
     </div>`;
 
   bindCollections(root, ctx, 'home');
+  const on = (sel, fn) => root.querySelector(sel)?.addEventListener('click', fn);
   root.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => runAction(ctx, recs[+b.dataset.rec].action));
-  root.querySelector('[data-review]')?.addEventListener('click', () => ctx.go('study', { auto: 'review' }));
-  root.querySelector('[data-exam]')?.addEventListener('click', () => ctx.go('study', { auto: `exam-${packs.exams().at(-1).id}` }));
-  root.querySelector('[data-weak]')?.addEventListener('click', () => ctx.go('study', { auto: 'weak' }));
+  on('[data-hero]', () => ctx.launch({ shuffleOptions: true, ...hero[4] }));
+  on('[data-exam]', () => ctx.go('study', { auto: `exam-${packs.exams().at(-1).id}` }));
+  on('[data-pending]', () => ctx.launch({ mode: 'practice', state: 'mistakes', limit: 20, shuffleOptions: true }));
 }
 
 const masteryBars = (s) => {
@@ -124,7 +101,7 @@ const masteryBars = (s) => {
   ];
   return rows.map(([l, n, c]) => `
     <div class="mb-2.5">
-      <div class="flex justify-between text-xs font-bold mb-1"><span class="text-slate-600">${l}</span><span class="text-${c}-600 tabular-nums">${n}</span></div>
+      <div class="flex justify-between text-sm mb-1"><span class="text-variant">${l}</span><span class="font-medium tabular-nums">${n.toLocaleString('es')}</span></div>
       ${bar(100 * n / t, c)}
     </div>`).join('');
 };
@@ -136,55 +113,36 @@ export async function study(root, ctx) {
 
   const prefs = await packs.getPref('studyPrefs', { scope: 'all', topic:'ALL', category: 'ALL', questionType:'ALL', limit: 20, shuffleOptions: true });
 
-  const toggles = await collectionToggles();
+  const toggles = await collectionToggles(), mine = await myExamsSection(ctx, () => study(root, ctx));
+  const field = (id, name, hidden = false) => `<div ${hidden ? 'hidden' : ''}><label class="block text-sm font-medium mb-1.5" for="${id}">${name}</label><select id="${id}" class="w-full px-4"></select></div>`;
   root.innerHTML = `
-    <div class="fade-in max-w-2xl mx-auto space-y-4">
-      <h1 class="text-2xl font-extrabold">Configurar sesión</h1>
-      ${toggles ? card(toggles) : ''}
-
-      ${card(`
-        <div ${manyBlocks() ? '' : 'hidden'} class="mb-5">
-          <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bloque</label>
-          <select id="scope" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white"></select>
-        </div>
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Subtema</label>
-        <select id="topic" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white">
-          <option value="ALL">Todos los subtemas</option>
-        </select>
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mt-5 mb-2">Categoría</label>
-        <select id="cat" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white focus:border-brand-500 focus:ring-0">
-          <option value="ALL">Todas las categorías</option>
-        </select>
-
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mt-5 mb-2">Tipo de pregunta</label>
-        <select id="qtype" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white">
-          <option value="ALL">Todos los tipos</option>
-        </select>
-
-        <div id="filterSummary" class="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900" aria-live="polite"><b id="availableCount">${qs.length}</b> preguntas disponibles con estos filtros.</div>
-
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mt-5 mb-2">Nº de preguntas: <span id="limitVal" class="text-brand-600">${prefs.limit}</span></label>
-        <input id="limit" type="range" min="1" max="100" step="1" value="${prefs.limit}" class="w-full accent-indigo-600">
-        <div class="flex justify-between text-[10px] font-bold text-slate-400"><span>1</span><span id="limitMax">100</span></div>
-
-        <label class="flex items-center gap-3 mt-5 cursor-pointer">
-          <input id="shuf" type="checkbox" ${prefs.shuffleOptions ? 'checked' : ''} class="w-5 h-5 rounded accent-indigo-600">
-          <span class="text-sm font-semibold">Barajar el orden de las respuestas <span class="text-slate-400 font-normal">(evita memorizar posiciones)</span></span>
-        </label>
-      `)}
-
-      <div class="grid gap-3">
-        ${modeCard('practice', '🎯', 'Práctica', 'Respuesta y explicación inmediatas. Ideal para aprender.', 'brand')}
-        ${modeCard('new', '✨', 'Preguntas nuevas', 'Recorre primero lo que aún no has visto.', 'brand')}
-        ${modeCard('mistakes', '🔁', 'Fallos pendientes', 'Recupera errores hasta consolidarlos con dos aciertos.', 'rose', !qs.some(q => q.mistakeDebt > 0))}
-        ${modeCard('bookmarked', '🔖', 'Marcadas', 'Practica las preguntas que hayas guardado.', 'amber', !qs.some(q => q.bookmarked))}
-        ${modeCard('review', '🧠', 'Repaso inteligente', 'Solo lo que toca repasar hoy según tu memoria.', 'emerald')}
-        ${modeCard('weak', '🔥', 'Puntos débiles', 'Solo las preguntas que sueles fallar.', 'rose')}
-      </div>
-      <h2 class="text-xl font-extrabold pt-4">Simulacros</h2>
-      <div class="grid md:grid-cols-3 gap-3">
-        ${packs.exams().map(x => modeCard(`exam-${esc(x.id)}`, esc(x.icon ?? '🏁'), `${esc(x.name)} · ${examSize(x)}`, examDesc(x), 'amber', !examReady(x, qs))).join('')}
-      </div>
+    <div class="fade-in max-w-5xl mx-auto space-y-8">
+      ${pageTitle('Estudiar')}
+      <section><h2 class="text-lg font-medium mb-3">Exámenes</h2>
+        <div class="grid md:grid-cols-2 gap-3">
+          ${tile({ ic: 'quiz', title: 'Examen rápido', desc: 'Responde tres preguntas y empieza.', attrs: 'data-nav="wizard"', tone: 'primary' })}
+          ${tile({ ic: 'tune', title: 'Examen a medida', desc: 'Subtemas, reparto, penalización, tiempo y más.', attrs: 'data-nav="exam"', tone: 'primary' })}
+          ${packs.exams().map(x => modeCard(`exam-${esc(x.id)}`, 'flag', `Simulacro ${esc(x.name).toLowerCase() === 'simulacro' ? '' : esc(x.name).toLowerCase()}`, examDesc(x), '', !examReady(x, qs))).join('')}
+        </div></section>
+      ${mine.html}
+      <section><h2 class="text-lg font-medium mb-3">Practicar</h2>
+        <div class="grid md:grid-cols-2 gap-3">
+          ${modeCard('practice', 'school', 'Práctica', 'Corrección y explicación al momento.', 'primary')}
+          ${modeCard('review', 'psychology', 'Repaso inteligente', 'Lo que toca repasar hoy según tu memoria.', 'primary')}
+          ${modeCard('mistakes', 'replay', 'Fallos pendientes', 'Se recuperan con dos aciertos.', 'tertiary')}
+          ${modeCard('weak', 'target', 'Puntos débiles', 'Las que sueles fallar.', 'tertiary')}
+          ${modeCard('new', 'fiber_new', 'Preguntas nuevas', 'Lo que aún no has visto.')}
+          ${modeCard('bookmarked', 'bookmark', 'Marcadas', 'Las que has guardado.')}
+        </div></section>
+      <section class="card">
+        <h2 class="text-lg font-medium">Filtros de práctica</h2>
+        <p id="filterSummary" class="text-sm text-variant mb-4" aria-live="polite"><b id="availableCount">${qs.length}</b> preguntas disponibles con estos filtros.</p>
+        <div class="grid sm:grid-cols-2 gap-4">${field('scope', 'Bloque', !manyBlocks())}${field('topic', 'Subtema')}${field('cat', 'Categoría')}${field('qtype', 'Tipo de pregunta')}</div>
+        <label class="block text-sm font-medium mt-5" for="limit">Número de preguntas: <span id="limitVal">${prefs.limit}</span></label>
+        <input id="limit" type="range" min="1" max="100" step="1" value="${prefs.limit}" class="w-full"><span id="limitMax" hidden></span>
+        ${switchRow('Barajar las respuestas', 'Evita memorizar posiciones.', 'id="shuf"', prefs.shuffleOptions)}
+        ${toggles}
+      </section>
     </div>`;
 
   bindCollections(root, ctx, 'study');
@@ -215,7 +173,6 @@ export async function study(root, ctx) {
     const available = selection.questionType === 'ALL' ? categorised : categorised.filter(q => q.questionType === selection.questionType);
     const max = Math.max(1, Math.min(100, available.length));
     $('#availableCount').textContent = available.length;
-    $('#filterSummary').className = `mt-4 rounded-xl border px-4 py-3 text-sm ${((c) => `border-${c}-200 bg-${c}-50 text-${c}-900`)(selection.scope === 'all' ? 'blue' : packs.blockOf(selection.scope).color)}`;
     $('#limit').max = max; $('#limitMax').textContent = max;
     if (+$('#limit').value > max) $('#limit').value = max;
     if (+$('#limit').value < 1) $('#limit').value = 1;
@@ -225,7 +182,7 @@ export async function study(root, ctx) {
       new: available.filter(q => !q.hist?.seen).length,
       mistakes: available.filter(q => (q.mistakeDebt ?? 0) > 0).length,
       bookmarked: available.filter(q => q.bookmarked).length,
-      review: available.filter(isDue).length,
+      review: available.filter(q => q.hist?.seen && isDue(q)).length,
       weak: available.filter(q => mastery(q).key === 'weak').length,
     };
     Object.entries(modeCounts).forEach(([mode, count]) => {
@@ -235,7 +192,7 @@ export async function study(root, ctx) {
       if (button) button.disabled = count === 0;
     });
   };
-  $('#scope').innerHTML = `<option value="all">🗂️ Todos los bloques (${qs.length})</option>` + packs.blocks().map(b => `<option value="${esc(b.id)}">${esc(b.icon)} ${esc(b.name)} (${qs.filter(q => q.scope === b.id).length})</option>`).join('');
+  $('#scope').innerHTML = `<option value="all">Todos los bloques (${qs.length})</option>` + packs.blocks().map(b => `<option value="${esc(b.id)}">${esc(b.icon)} ${esc(b.name)} (${qs.filter(q => q.scope === b.id).length})</option>`).join('');
   $('#scope').value = selection.scope;
   $('#scope').onchange = e => { selection.scope = e.target.value; selection.topic = selection.category = selection.questionType = 'ALL'; refreshFilters(); };
   $('#topic').onchange = e => { selection.topic = e.target.value; selection.category = selection.questionType = 'ALL'; refreshFilters(); };
@@ -262,20 +219,14 @@ export async function study(root, ctx) {
   };
   root.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => launch(b.dataset.mode));
 
-  if (ctx.params.auto) launch(ctx.params.auto);
+  mine.bind(root);
+  const { auto } = ctx.params; ctx.params = {};
+  if (auto) launch(auto);
 }
 
 const examDesc = (x) => `${x.parts && Object.keys(x.parts).length > 1 ? Object.entries(x.parts).map(([b, n]) => `${n} de ${esc(packs.blockOf(b).name)}`).join(' + ') : `${examSize(x)} preguntas`} · ${x.penalty ? `cada ${x.penalty} fallos restan 1 punto` : 'los fallos no restan'}.`;
 
-const modeCard = (mode, icon, title, desc, color, disabled = false) => `
-  <button data-mode="${mode}" ${disabled ? 'disabled' : ''} class="text-left bg-white border-2 border-slate-200 hover:border-${color}-500 rounded-2xl p-5 flex items-center gap-4 transition active:scale-[.99] disabled:opacity-40 disabled:pointer-events-none">
-    <span class="text-3xl">${icon}</span>
-    <span class="flex-1">
-      <span class="block font-extrabold">${title}<span data-mode-count></span></span>
-      <span class="block text-sm text-slate-500 mt-0.5">${desc}</span>
-    </span>
-    <span class="text-slate-300 text-xl">›</span>
-  </button>`;
+const modeCard = (mode, ic, title, desc, tone = '', disabled = false) => tile({ ic, title: `${title}<span data-mode-count class="text-variant font-normal"></span>`, desc, tone, attrs: `data-mode="${mode}" ${disabled ? 'disabled' : ''}` });
 
 // ---------------------------------------------------------------- BANK
 export async function bank(root, ctx) {
@@ -288,42 +239,27 @@ export async function bank(root, ctx) {
 
   root.innerHTML = `
     <div class="fade-in space-y-4">
-      <div class="flex items-center justify-between gap-3 flex-wrap">
-        <h1 class="text-2xl font-extrabold">Banco de preguntas <span class="text-slate-400 font-bold text-lg">(${qs.length})</span></h1>
-        <div class="flex gap-2">
-          ${btn('＋ Nueva', 'data-new').replace('py-2.5 px-4', 'py-2 px-3 text-sm')}
-          ${btn('📥 Importar', 'data-import', 'ghost').replace('py-2.5 px-4', 'py-2 px-3 text-sm')}
-          ${btn('📤 Exportar', 'data-export', 'ghost').replace('py-2.5 px-4', 'py-2 px-3 text-sm')}
-        </div>
-      </div>
-
-      ${card(`
-        <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Importar preguntas</p>
-        <div id="drop" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center hover:border-brand-500 hover:bg-brand-50/40 transition cursor-pointer">
-          <p class="font-bold text-slate-600 text-sm">Arrastra tu archivo .json aquí</p>
-          <p class="text-xs text-slate-400 mt-1">o pulsa para seleccionarlo · también puedes pegar el JSON abajo</p>
-          <input id="file" type="file" accept=".json,application/json" multiple hidden>
-        </div>
-        <details class="mt-3 group">
-          <summary class="text-xs font-bold text-brand-600 cursor-pointer select-none">✎ Pegar JSON manualmente</summary>
-          <textarea id="paste" rows="6" placeholder='{"questions":[{"enunciado":"...","options":["A","B"],"correctIndex":0,"feedback":"...","category":"Tema 1"}]}' class="w-full mt-2 border-2 border-slate-200 rounded-xl p-3 font-mono text-xs focus:border-brand-500 focus:ring-0"></textarea>
-          <div class="flex gap-2 mt-2">${btn('Importar texto', 'data-paste').replace('py-2.5 px-4', 'py-2 px-3 text-sm')}</div>
-        </details>
-        <p class="text-[11px] text-slate-400 mt-3">Se detectan duplicados automáticamente. Tu progreso se conserva al reimportar.</p>
-      `)}
+      ${pageTitle('Banco de preguntas', `${qs.length.toLocaleString('es')} preguntas`, `<div class="flex gap-2 flex-wrap">${btn(`${icon('add')}Nueva`, 'data-new')}${btn(`${icon('upload')}Importar`, 'data-import', 'tonal')}${btn(`${icon('download')}Exportar`, 'data-export', 'tonal')}</div>`)}
+      <input id="file" type="file" accept=".json,application/json" multiple hidden>
+      <details class="card-flat !p-0" ${qs.length ? '' : 'open'}><summary class="cursor-pointer p-4 text-sm font-medium">Importar arrastrando o pegando texto</summary><div class="px-4 pb-4">
+        <div id="drop" role="button" tabindex="0" class="border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center hover:bg-brand-50 cursor-pointer"><p class="font-medium">Arrastra aquí tu archivo .json</p><p class="text-sm text-variant mt-1">o pulsa para seleccionarlo</p></div>
+        <label class="block text-sm font-medium mt-4 mb-1.5" for="paste">Pegar JSON manualmente</label>
+        <textarea id="paste" rows="5" placeholder='{"questions":[{"enunciado":"...","options":["A","B"],"correctIndex":0,"feedback":"...","category":"Tema 1"}]}' class="w-full p-3 font-mono !text-xs"></textarea>
+        <div class="mt-2">${btn('Importar texto', 'data-paste', 'ghost')}</div>
+        <p class="text-xs text-variant mt-3">Se detectan duplicados. Tu progreso se conserva al reimportar.</p></div></details>
 
       ${qs.length ? `
-      <div class="flex gap-2 flex-wrap">
-        <input id="q" placeholder="🔍 Buscar…" class="flex-1 min-w-[180px] border-2 border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold focus:border-brand-500 focus:ring-0">
-        <select id="fscope" ${manyBlocks() ? '' : 'hidden'} class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">🗂️ Todos los bloques</option>${blockOptions()}</select>
-        <select id="ftopic" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">📚 Todos los subtemas</option>${topics.map(t => `<option value="${esc(t)}">${topicVisual(t)[0]} ${esc(t)}</option>`).join('')}</select>
-        <select id="fcat" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">🏷️ Todas las categorías</option>${cats.map(c => `<option value="${esc(c)}">${categoryIcon(c)} ${esc(c)}</option>`).join('')}</select>
-        <select id="fst" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white">
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-2">
+        <input id="q" type="search" aria-label="Buscar" placeholder="Buscar…" class="col-span-2 lg:col-span-1 px-4 min-w-0">
+        <select id="fscope" aria-label="Bloque" ${manyBlocks() ? '' : 'hidden'} class="min-w-0 w-full px-3"><option value="ALL">Todos los bloques</option>${blockOptions()}</select>
+        <select id="ftopic" aria-label="Subtema" class="min-w-0 w-full px-3"><option value="ALL">Todos los subtemas</option>${topics.map(t => `<option value="${esc(t)}">${topicVisual(t)[0]} ${esc(t)}</option>`).join('')}</select>
+        <select id="fcat" aria-label="Categoría" class="min-w-0 w-full px-3"><option value="ALL">Todas las categorías</option>${cats.map(c => `<option value="${esc(c)}">${categoryIcon(c)} ${esc(c)}</option>`).join('')}</select>
+        <select id="fst" aria-label="Estado" class="min-w-0 w-full px-3">
           <option value="ALL">Cualquier estado</option><option value="new">Nuevas</option><option value="learning">Aprendiendo</option><option value="weak">Débiles</option><option value="mastered">Dominadas</option><option value="due">Toca repasar</option>
         </select>
       </div>
-      <div id="bankCount" class="text-xs font-semibold text-slate-500" aria-live="polite"></div>
-      <div id="list" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-stretch"></div>` : empty('El banco está vacío', 'Importa un JSON, créalas a mano o genera un prompt para que una IA te las escriba.', btn('🤖 Ir al generador de prompts', 'data-nav="prompt"', 'ghost'))}
+      <div id="bankCount" class="text-xs font-semibold text-variant" aria-live="polite"></div>
+      <div id="list" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-stretch"></div>` : empty('El banco está vacío', 'Importa un JSON, créalas a mano o genera un prompt para que una IA te las escriba.', btn(`${icon('auto_awesome')}Ir al generador de prompts`, 'data-nav="prompt"', 'ghost'))}
     </div>`;
 
   const $ = s => root.querySelector(s);
@@ -346,8 +282,9 @@ export async function bank(root, ctx) {
   };
 
   $('#drop').onclick = () => $('#file').click();
-  $('#drop').ondragover = e => { e.preventDefault(); $('#drop').classList.add('border-brand-500', 'bg-brand-50'); };
-  $('#drop').ondragleave = () => $('#drop').classList.remove('border-brand-500', 'bg-brand-50');
+  $('#drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#file').click(); } };
+  $('#drop').ondragover = e => { e.preventDefault(); $('#drop').classList.add('bg-brand-50'); };
+  $('#drop').ondragleave = () => $('#drop').classList.remove('bg-brand-50');
   $('#drop').ondrop = async e => {
     e.preventDefault();
     for (const f of e.dataTransfer.files) await doImport(await f.text(), f.name);
@@ -374,32 +311,32 @@ export async function bank(root, ctx) {
     });
     const list = $('#list');
     $('#bankCount').textContent = f.length ? `Mostrando ${Math.min(visibleCount, f.length)} de ${f.length} resultados` : 'Sin resultados';
-    if (!f.length) { list.innerHTML = `<p class="text-center text-slate-400 text-sm py-10 font-semibold">Sin resultados.</p>`; return; }
+    if (!f.length) { list.innerHTML = `<p class="text-center text-variant text-sm py-10 font-semibold">Sin resultados.</p>`; return; }
     const page = f.slice(0, visibleCount);
     list.innerHTML = page.map(q => {
       const m = mastery(q);
       const rate = q.hist.seen ? Math.round(100 * q.hist.correct / q.hist.seen) : null;
       const [topicIcon, topicBg, topicBorder] = topicVisual(q.topic), block = packs.blockOf(q.scope);
       return `
-      <article class="rounded-2xl p-4 flex flex-col gap-3 min-h-[210px] shadow-sm transition hover:-translate-y-0.5 hover:shadow-md" style="background:${topicBg};border:1px solid ${topicBorder}">
+      <article class="topic-tint rounded-2xl p-4 flex flex-col gap-3 min-h-[210px]" style="--tb:${topicBg};--tc:${topicBorder}">
         <div class="flex items-start gap-2">
           <span class="text-2xl" aria-hidden="true">${topicIcon}</span>
-          <div class="min-w-0 flex-1">${manyBlocks() ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-${block.color}-100 text-${block.color}-800">${esc(block.icon)} ${esc(block.name)}</span>` : ''}<p class="text-xs font-extrabold text-slate-600 mt-1 line-clamp-2">${esc(q.topic)}</p></div>
+          <div class="min-w-0 flex-1">${manyBlocks() ? `<span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-${block.color}-100 text-${block.color}-800">${esc(block.icon)} ${esc(block.name)}</span>` : ''}<p class="text-xs font-extrabold text-variant mt-1 line-clamp-2">${esc(q.topic)}</p></div>
         </div>
         <p class="font-bold text-sm leading-snug line-clamp-4 flex-1">${esc(q.enunciado)}</p>
-        <div class="flex flex-wrap gap-1.5 text-[10px] font-bold">
+        <div class="flex flex-wrap gap-1.5 text-xs font-bold">
             <span class="px-2 py-0.5 rounded-full bg-white/80 text-slate-700">${categoryIcon(q.category)} ${esc(q.category)}</span>
             <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">${esc(q.questionType || 'Test')}</span>
             <span class="px-2 py-0.5 rounded-full bg-${m.color}-100 text-${m.color}-700">${m.label}</span>
-            ${rate !== null ? `<span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-500">${rate}% · ${q.hist.seen} intentos</span>` : ''}
-            <span class="px-2 py-0.5 rounded-full bg-white/70 text-slate-500">Repaso ${relTime(q.srs.dueAt)}</span>
+            ${rate !== null ? `<span class="px-2 py-0.5 rounded-full bg-slate-50 text-variant">${rate}% · ${q.hist.seen} intentos</span>` : ''}
+            ${q.hist.seen ? `<span class="px-2 py-0.5 rounded-full bg-white/70 text-variant">${isDue(q) ? 'Toca repasar' : `Repaso ${relTime(q.srs.dueAt)}`}</span>` : ''}
         </div>
-        <div class="flex justify-end gap-1 border-t border-slate-900/10 pt-2">
-          <button data-edit="${esc(q.id)}" class="w-8 h-8 rounded-lg hover:bg-white/80 grid place-items-center" title="Editar" aria-label="Editar pregunta">✎</button>
-          <button data-del="${esc(q.id)}" class="w-8 h-8 rounded-lg hover:bg-rose-50 text-rose-500 grid place-items-center" title="Eliminar" aria-label="Eliminar pregunta">🗑</button>
+        <div class="flex justify-end gap-1 -mb-2 -mr-2">
+          ${iconBtn('edit', 'Editar pregunta', `data-edit="${esc(q.id)}"`)}
+          ${iconBtn('delete', 'Eliminar pregunta', `data-del="${esc(q.id)}"`)}
         </div>
       </article>`;
-    }).join('') + (visibleCount < f.length ? `<div class="pt-3 text-center md:col-span-2 xl:col-span-3"><button data-more class="bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl px-6 py-3">Cargar ${Math.min(PAGE_SIZE, f.length-visibleCount)} más</button></div>` : '');
+    }).join('') + (visibleCount < f.length ? `<div class="pt-3 text-center md:col-span-2 xl:col-span-3">${btn(`Cargar ${Math.min(PAGE_SIZE, f.length-visibleCount)} más`, 'data-more', 'tonal')}</div>` : '');
 
     list.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editor(root, ctx, qs.find(q => q.id === b.dataset.edit), false));
     list.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
@@ -421,60 +358,60 @@ export async function bank(root, ctx) {
 // ---------------------------------------------------------------- EDITOR (modal)
 function editor(root, ctx, q0, isNew) {
   const q = structuredClone(q0);
-  const el = h(`<div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm overflow-y-auto p-0 md:p-6"></div>`);
+  const dialog = modal('', { label: isNew ? 'Nueva pregunta' : 'Editar pregunta', dismiss: false }), el = dialog.firstElementChild;
   const render = () => {
     el.innerHTML = `
-      <div class="bg-white w-full md:max-w-2xl md:mx-auto rounded-t-2xl md:rounded-2xl min-h-full md:min-h-0 p-6 fade-in">
+      <div>
         <div class="flex justify-between items-center mb-5">
           <h2 class="text-xl font-extrabold">${isNew ? 'Nueva pregunta' : 'Editar pregunta'}</h2>
-          <button data-close class="w-9 h-9 rounded-lg hover:bg-slate-100 text-xl">✕</button>
+          ${iconBtn('close', 'Cerrar', 'data-close', '-mr-3')}
         </div>
 
-        <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Enunciado *</label>
-        <textarea id="e" rows="3" class="w-full border-2 border-slate-200 rounded-xl p-3 focus:border-brand-500 focus:ring-0">${esc(q.enunciado)}</textarea>
+        <label class="block text-sm font-medium mb-1.5">Enunciado *</label>
+        <textarea id="e" rows="3" class="w-full p-3">${esc(q.enunciado)}</textarea>
 
-        <label class="block text-xs font-bold uppercase text-slate-500 mt-4 mb-1.5">Opciones * <span class="normal-case font-normal text-slate-400">(marca la correcta)</span></label>
+        <label class="block text-sm font-medium mt-4 mb-1.5">Opciones * <span class="font-normal text-variant">(marca la correcta)</span></label>
         <div id="opts" class="space-y-2">
           ${q.options.map((o, i) => `
             <div class="flex gap-2 items-center">
               <input type="radio" name="ok" ${i === q.correctIndex ? 'checked' : ''} data-ok="${i}" class="w-5 h-5 accent-emerald-600 shrink-0">
-              <input value="${esc(o)}" data-opt="${i}" placeholder="Opción ${String.fromCharCode(65 + i)}" class="flex-1 border-2 border-slate-200 rounded-xl px-3 py-2.5 focus:border-brand-500 focus:ring-0">
-              ${q.options.length > 2 ? `<button data-rm="${i}" class="w-9 h-9 rounded-lg text-rose-500 hover:bg-rose-50 shrink-0">✕</button>` : ''}
+              <input value="${esc(o)}" data-opt="${i}" placeholder="Opción ${String.fromCharCode(65 + i)}" class="flex-1 px-3">
+              ${q.options.length > 2 ? `${iconBtn('close', `Quitar opción ${i + 1}`, `data-rm="${i}"`)}` : ''}
             </div>`).join('')}
         </div>
-        ${q.options.length < 8 ? `<button data-add class="text-xs font-bold text-brand-600 mt-2 hover:underline">＋ Añadir opción</button>` : ''}
+        ${q.options.length < 8 ? `${btn(`${icon('add')}Añadir opción`, 'data-add', 'text', '!px-3')}` : ''}
 
-        <label class="block text-xs font-bold uppercase text-slate-500 mt-4 mb-1.5">Explicación <span class="normal-case font-normal text-slate-400">(el porqué — clave para aprender)</span></label>
-        <textarea id="f" rows="3" class="w-full border-2 border-slate-200 rounded-xl p-3 focus:border-brand-500 focus:ring-0">${esc(q.feedback)}</textarea>
+        <label class="block text-sm font-medium mt-4 mb-1.5">Explicación <span class="font-normal text-variant">(el porqué — clave para aprender)</span></label>
+        <textarea id="f" rows="3" class="w-full p-3">${esc(q.feedback)}</textarea>
 
         <div class="grid grid-cols-2 gap-3 mt-4">
           <div ${manyBlocks() ? '' : 'hidden'}>
-            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Bloque</label>
-            <select id="b" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">${blockOptions(q.scope)}</select>
+            <label class="block text-sm font-medium mb-1.5">Bloque</label>
+            <select id="b" class="w-full px-3">${blockOptions(q.scope)}</select>
           </div>
           <div>
-            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Subtema</label>
-            <input id="t" value="${esc(q.topic)}" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 focus:border-brand-500 focus:ring-0">
+            <label class="block text-sm font-medium mb-1.5">Subtema</label>
+            <input id="t" value="${esc(q.topic)}" class="w-full px-3">
           </div>
           <div>
-            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Categoría</label>
-            <input id="c" value="${esc(q.category)}" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 focus:border-brand-500 focus:ring-0">
+            <label class="block text-sm font-medium mb-1.5">Categoría</label>
+            <input id="c" value="${esc(q.category)}" class="w-full px-3">
           </div>
           <div>
-            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Dificultad</label>
-            <select id="d" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">
+            <label class="block text-sm font-medium mb-1.5">Dificultad</label>
+            <select id="d" class="w-full px-3">
               ${[1, 2, 3].map(n => `<option value="${n}" ${q.difficulty === n ? 'selected' : ''}>${['Fácil', 'Media', 'Difícil'][n - 1]}</option>`).join('')}
             </select>
           </div>
         </div>
 
         <div class="flex gap-3 mt-7">
-          ${btn('Cancelar', 'data-close', 'ghost').replace('py-2.5', 'py-3 flex-1')}
-          ${btn('Guardar', 'data-save').replace('py-2.5', 'py-3 flex-1')}
+          ${btn('Cancelar', 'data-close', 'ghost').replace('px-5', 'px-5 flex-1')}
+          ${btn('Guardar', 'data-save').replace('px-5', 'px-5 flex-1')}
         </div>
       </div>`;
 
-    el.querySelectorAll('[data-close]').forEach(b => b.onclick = () => el.remove());
+    el.querySelectorAll('[data-close]').forEach(b => b.onclick = () => dialog.close());
     el.querySelectorAll('[data-opt]').forEach(i => i.oninput = e => q.options[+e.target.dataset.opt] = e.target.value);
     el.querySelectorAll('[data-ok]').forEach(i => i.onchange = e => q.correctIndex = +e.target.dataset.ok);
     el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
@@ -490,7 +427,7 @@ function editor(root, ctx, q0, isNew) {
       if (!norm) return toast('Falta el enunciado o hay menos de 2 opciones con texto', 'err');
       await db.put('questions', { ...norm, id: q.id, packId: packs.active().id, srs: q.srs, hist: q.hist, aiNote: q.aiNote });
       toast(isNew ? 'Pregunta creada' : 'Cambios guardados');
-      el.remove(); ctx.go('bank');
+      dialog.close(); ctx.go('bank');
     };
   };
   const sync = () => {
@@ -503,7 +440,6 @@ function editor(root, ctx, q0, isNew) {
     el.querySelectorAll('[data-opt]').forEach(i => q.options[+i.dataset.opt] = i.value);
   };
   render();
-  document.body.appendChild(el);
 }
 
 // ---------------------------------------------------------------- EXPORT
@@ -511,35 +447,26 @@ async function exportDialog(ctx) {
   const pack = packs.active(), own = await ownQuestions();
   const date = new Date().toISOString().slice(0, 10);
 
-  const el = h(`
-    <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4">
-      <div class="bg-white w-full md:max-w-md rounded-t-2xl md:rounded-2xl p-6 fade-in">
-        <h2 class="text-xl font-extrabold mb-1">Exportar</h2>
-        <p class="text-slate-500 text-sm mb-5">${esc(pack.icon)} ${esc(pack.name)}: guarda una copia o llévala a otro dispositivo.</p>
-        <div class="flex flex-col gap-2">
-          ${btn('💾 Copia de progreso (y preguntas propias)', 'data-full').replace('py-2.5', 'py-3 text-left')}
-          ${btn(`📄 Solo mis preguntas (${own.length})`, `data-only ${own.length ? '' : 'disabled'}`, 'ghost').replace('py-2.5', 'py-3 text-left')}
-          ${btn('📋 Copiar mis preguntas', `data-clip ${own.length ? '' : 'disabled'}`, 'ghost').replace('py-2.5', 'py-3 text-left')}
-          ${btn('🗑️ Reiniciar este tema', 'data-wipe', 'danger').replace('py-2.5', 'py-3 text-left')}
-          ${btn('Cerrar', 'data-close', 'ghost').replace('py-2.5', 'py-3')}
-        </div>
-      </div>
-    </div>`);
+  const el = modal(`<h2 class="text-2xl">Exportar</h2><p class="text-variant text-sm mt-1 mb-5">${esc(pack.name)}: guarda una copia o llévala a otro dispositivo.</p>
+    <div class="space-y-2">
+      ${tile({ ic: 'save', title: 'Copia de progreso', desc: 'Con tus estadísticas, exámenes y preguntas propias', attrs: 'data-full', tone: 'primary' })}
+      ${tile({ ic: 'description', title: `Solo mis preguntas (${own.length})`, attrs: `data-only ${own.length ? '' : 'disabled'}` })}
+      ${tile({ ic: 'content_copy', title: 'Copiar mis preguntas', attrs: `data-clip ${own.length ? '' : 'disabled'}` })}
+      ${tile({ ic: 'delete', title: 'Reiniciar este tema', desc: 'Borra tu progreso', attrs: 'data-wipe', tone: 'error' })}
+    </div><div class="flex justify-end mt-5">${btn('Cerrar', 'data-close', 'text')}</div>`, { label: 'Exportar' });
   const only = () => JSON.stringify({ questions: own }, null, 2);
 
-  el.querySelector('[data-full]').onclick = async () => { download(`quiz-${pack.id}-progreso-${date}.json`, JSON.stringify(await buildBackup(), null, 2)); el.remove(); };
-  el.querySelector('[data-only]').onclick = () => { download(`preguntas-${pack.id}-${date}.json`, only()); el.remove(); };
-  el.querySelector('[data-clip]').onclick = () => { copy(only()); el.remove(); };
+  el.querySelector('[data-full]').onclick = async () => { download(`quiz-${pack.id}-progreso-${date}.json`, JSON.stringify(await buildBackup(), null, 2)); el.close(); };
+  el.querySelector('[data-only]').onclick = () => { download(`preguntas-${pack.id}-${date}.json`, only()); el.close(); };
+  el.querySelector('[data-clip]').onclick = () => { copy(only()); el.close(); };
   el.querySelector('[data-wipe]').onclick = async () => {
-    el.remove();
+    el.close();
     if (await confirmDialog(`¿Reiniciar ${pack.name}?`, 'Se borran tu progreso, tu historial y las preguntas que hayas añadido a este tema. Exporta antes si quieres conservarlos.', 'Reiniciar')) {
       await db.resetPack(pack.id, resetProgress, true);
       toast('Tema reiniciado'); ctx.go('home');
     }
   };
-  el.querySelector('[data-close]').onclick = () => el.remove();
-  el.onclick = e => { if (e.target === el) el.remove(); };
-  document.body.appendChild(el);
+  el.querySelector('[data-close]').onclick = () => el.close();
 }
 
 // ---------------------------------------------------------------- PROMPT GENERATOR
@@ -549,45 +476,45 @@ export async function prompt(root) {
   root.innerHTML = `
     <div class="fade-in max-w-3xl mx-auto space-y-4">
       <div>
-        <h1 class="text-2xl font-extrabold">Generador de prompts para IA</h1>
-        <p class="text-slate-500 text-sm mt-1">Rellena el formulario, copia el prompt y pégalo en ChatGPT, Claude o Gemini. Te devolverá un JSON que puedes importar directamente en el <b>Banco</b>.</p>
+        <h1 class="text-2xl md:text-3xl">Generador de prompts para IA</h1>
+        <p class="text-variant text-sm mt-1">Rellena el formulario, copia el prompt y pégalo en ChatGPT, Claude o Gemini. Te devolverá un JSON que puedes importar directamente en el <b>Banco</b>.</p>
       </div>
 
       ${card(`
-        <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Tema / asignatura *</label>
-        <input id="topic" value="${esc(cfg.topic)}" placeholder="p. ej. Constitución Española, Título II" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 focus:border-brand-500 focus:ring-0">
+        <label class="block text-sm font-medium mb-1.5">Tema / asignatura *</label>
+        <input id="topic" value="${esc(cfg.topic)}" placeholder="p. ej. Constitución Española, Título II" class="w-full px-4">
 
-        <label class="block text-xs font-bold uppercase text-slate-500 mt-4 mb-1.5">Material de origen <span class="normal-case font-normal text-slate-400">(opcional: pega tus apuntes y la IA solo usará eso)</span></label>
-        <textarea id="source" rows="4" placeholder="Pega aquí tus apuntes, temario o resumen…" class="w-full border-2 border-slate-200 rounded-xl p-3 text-sm focus:border-brand-500 focus:ring-0">${esc(cfg.source)}</textarea>
+        <label class="block text-sm font-medium mt-4 mb-1.5">Material de origen <span class="font-normal text-variant">(opcional: pega tus apuntes y la IA solo usará eso)</span></label>
+        <textarea id="source" rows="4" placeholder="Pega aquí tus apuntes, temario o resumen…" class="w-full p-3">${esc(cfg.source)}</textarea>
 
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4">
-          <div><label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Nº preguntas</label>
-            <input id="n" type="number" min="5" max="100" value="${cfg.n}" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5"></div>
-          <div><label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Opciones</label>
-            <select id="opts" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">${[3, 4, 5].map(n => `<option ${cfg.opts === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-          <div><label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Nivel</label>
-            <select id="level" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">${['Básico', 'Intermedio', 'Avanzado', 'Oposición/Certificación'].map(l => `<option ${cfg.level === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-          <div><label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Idioma</label>
-            <select id="lang" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">${['Español', 'English', 'Català', 'Français'].map(l => `<option ${cfg.lang === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div><label class="block text-sm font-medium mb-1.5">Nº preguntas</label>
+            <input id="n" type="number" min="5" max="100" value="${cfg.n}" class="w-full px-3"></div>
+          <div><label class="block text-sm font-medium mb-1.5">Opciones</label>
+            <select id="opts" class="w-full px-3">${[3, 4, 5].map(n => `<option ${cfg.opts === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div><label class="block text-sm font-medium mb-1.5">Nivel</label>
+            <select id="level" class="w-full px-3">${['Básico', 'Intermedio', 'Avanzado', 'Oposición/Certificación'].map(l => `<option ${cfg.level === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div><label class="block text-sm font-medium mb-1.5">Idioma</label>
+            <select id="lang" class="w-full px-3">${['Español', 'English', 'Català', 'Français'].map(l => `<option ${cfg.lang === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         </div>
 
-        <label class="block text-xs font-bold uppercase text-slate-500 mt-4 mb-1.5">Enfoque cognitivo</label>
-        <select id="style" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">
+        <label class="block text-sm font-medium mt-4 mb-1.5">Enfoque cognitivo</label>
+        <select id="style" class="w-full px-3">
           ${['Memorización de datos', 'Comprensión de conceptos', 'Aplicación práctica', 'Análisis y casos', 'Mixto (recomendado)'].map(l => `<option ${cfg.style === l ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
 
         <div class="flex gap-2 mt-6">
-          ${btn('📋 Copiar prompt', 'data-copy').replace('py-2.5', 'py-3 flex-1')}
-          ${btn('⬇️ Descargar .txt', 'data-dl', 'ghost').replace('py-2.5', 'py-3')}
+          ${btn(`${icon('content_copy')}Copiar prompt`, 'data-copy').replace('px-5', 'px-5 flex-1')}
+          ${btn(`${icon('download')}Descargar .txt`, 'data-dl', 'ghost')}
         </div>
       `)}
 
       ${card(`
         <div class="flex items-center justify-between mb-3">
           <h3 class="font-extrabold">Vista previa del prompt</h3>
-          <span class="text-[10px] font-bold text-slate-400" id="chars"></span>
+          <span class="text-xs font-bold text-variant" id="chars"></span>
         </div>
-        <pre id="out" class="bg-slate-900 text-slate-100 rounded-xl p-4 text-[11px] leading-relaxed overflow-x-auto whitespace-pre-wrap font-mono max-h-96 overflow-y-auto"></pre>
+        <pre id="out" class="code rounded-xl p-4 text-xs leading-relaxed overflow-x-auto whitespace-pre-wrap font-mono max-h-96 overflow-y-auto"></pre>
       `)}
 
       <div class="bg-brand-50 border border-brand-100 rounded-2xl p-5 text-sm text-slate-700 leading-relaxed">
@@ -669,15 +596,15 @@ export async function help(root) {
   root.innerHTML = `
     <div class="fade-in max-w-3xl mx-auto space-y-4">
       <div>
-        <h1 class="text-2xl font-extrabold">¿Qué es esto y cómo se usa?</h1>
-        <p class="text-slate-500 text-sm mt-1">Explicado sin tecnicismos. Léelo una vez y ya lo sabrás todo.</p>
+        <h1 class="text-2xl md:text-3xl">¿Qué es esto y cómo se usa?</h1>
+        <p class="text-variant text-sm mt-1">Explicado sin tecnicismos. Léelo una vez y ya lo sabrás todo.</p>
       </div>
 
-      ${section('🎓', 'En una frase', `
+      ${section('school', 'En una frase', `
         <p>QuizMaster es una app para <b>preparar exámenes tipo test de cualquier materia</b>. Incluye bancos clasificados, simulacros, explicación de fallos y repaso inteligente.</p>`)}
 
-      ${section('📚', 'Temas, subtemas y contraseñas', `
-        <p>Cada tema (ADIF, Medicina…) es un paquete de preguntas independiente, con sus subtemas y su propio progreso. Pulsa el nombre del tema (arriba) para cambiar de uno a otro.</p>
+      ${section('category', 'Temas, subtemas y contraseñas', `
+        <p>Cada tema (ADIF, Medicina…) es un paquete de preguntas independiente, con sus subtemas y su propio progreso. Pulsa el nombre del tema, arriba, para cambiar de uno a otro.</p>
         <ul class="list-disc ml-5 mt-2 space-y-1">
           <li>La <b>contraseña</b> se pide una sola vez por dispositivo. La primera vez hace falta conexión; después funciona sin internet.</li>
           <li>Si te piden de nuevo la contraseña, es que ha cambiado: solicita la nueva. <b>Tu progreso se conserva.</b></li>
@@ -685,7 +612,7 @@ export async function help(root) {
           <li>En <b>Mis preguntas</b> puedes crear o importar las tuyas sin contraseña.</li>
         </ul>`)}
 
-      ${section('🧠', 'El truco: la repetición espaciada', `
+      ${section('psychology', 'El truco: la repetición espaciada', `
         <p>Nuestro cerebro olvida rápido lo que solo lee una vez. La ciencia dice que lo mejor es <b>repasar justo antes de olvidarlo</b>.</p>
         <p class="mt-2">La app lleva esa cuenta por ti:</p>
         <ul class="list-disc ml-5 mt-2 space-y-1">
@@ -695,23 +622,25 @@ export async function help(root) {
         </ul>
         <p class="mt-2">Por eso, cuando aciertas, te pregunta si dudaste o lo tenías claro: esa respuesta afina el calendario. Sé sincero contigo mismo, es lo que hace que funcione.</p>`)}
 
-      ${section('🗂️', 'Las pantallas', `
+      ${section('library_books', 'Las pantallas', `
         <dl class="space-y-3">
-          <div><dt class="font-bold">Inicio</dt><dd class="text-slate-600">Tu resumen del día: qué toca repasar y accesos rápidos.</dd></div>
-          <div><dt class="font-bold">Estudiar</dt><dd class="text-slate-600">Eliges categoría, cuántas preguntas y el modo:
+          <div><dt class="font-bold">Inicio</dt><dd class="text-variant">Tu resumen del día: qué toca repasar y accesos rápidos.</dd></div>
+          <div><dt class="font-bold">Estudiar</dt><dd class="text-variant">Creas un examen o practicas:
             <ul class="list-disc ml-5 mt-1">
               <li><b>Práctica</b>: te corrige al instante y te explica. Para aprender.</li>
-              <li><b>Examen</b>: no te dice nada hasta el final. Cada tema define cuánto restan los fallos; las respuestas en blanco no penalizan.</li>
+              <li><b>Examen rápido</b>: contestas tres preguntas y empiezas.</li>
+              <li><b>Examen a medida</b>: eliges subtemas, reparto, penalización, nota de corte y tiempo, y puedes guardarlo para repetirlo.</li>
+              <li><b>Simulacro</b>: no te dice nada hasta el final. Cada tema define cuánto restan los fallos; las respuestas en blanco no penalizan.</li>
               <li><b>Repaso inteligente</b>: solo lo que hoy toca según tu memoria.</li>
               <li><b>Puntos débiles</b>: solo lo que sueles fallar.</li>
             </ul>
           </dd></div>
-          <div><dt class="font-bold">Banco</dt><dd class="text-slate-600">Tu almacén de preguntas. Aquí importas, creas, buscas, editas, borras y exportas.</dd></div>
-          <div><dt class="font-bold">Progreso</dt><dd class="text-slate-600">Tu tasa de acierto, tu racha de días tus exámenes, tu rendimiento por subtema y qué te conviene hacer. Se actualiza en vivo, también si lo tienes abierto en otra pestaña.</dd></div>
-          <div><dt class="font-bold">IA</dt><dd class="text-slate-600"><b>Entender preguntas</b>: exporta tus fallos para que una IA, con tu teoría delante, te explique el porqué. <b>Generar preguntas</b>: fabrica el texto para que te escriba preguntas nuevas.</dd></div>
+          <div><dt class="font-bold">Banco</dt><dd class="text-variant">Tu almacén de preguntas. Aquí importas, creas, buscas, editas, borras y exportas.</dd></div>
+          <div><dt class="font-bold">Progreso</dt><dd class="text-variant">Tu tasa de acierto, tu racha de días, tus exámenes, tu rendimiento por subtema y qué te conviene hacer. Se actualiza en vivo, también si lo tienes abierto en otra pestaña.</dd></div>
+          <div><dt class="font-bold">IA</dt><dd class="text-variant"><b>Entender preguntas</b>: exporta tus fallos para que una IA, con tu teoría delante, te explique el porqué. <b>Generar preguntas</b>: fabrica el texto para que te escriba preguntas nuevas.</dd></div>
         </dl>`)}
 
-      ${section('🤖', 'Cómo conseguir preguntas sin escribirlas', `
+      ${section('auto_awesome', 'Cómo conseguir preguntas sin escribirlas', `
         <ol class="list-decimal ml-5 space-y-1">
           <li>Ve a <b>IA → Generar preguntas</b> y escribe tu tema (y pega tus apuntes si los tienes).</li>
           <li>Pulsa <b>Copiar prompt</b>.</li>
@@ -719,33 +648,37 @@ export async function help(root) {
           <li>Copia el bloque JSON que te devuelva.</li>
           <li>Ve a <b>Banco → Pegar JSON manualmente</b>, pégalo e importa.</li>
         </ol>
-        <p class="mt-2 text-slate-500 text-sm">Si la IA se equivoca de formato, la app te avisará y te dirá cuántas preguntas ha descartado.</p>`)}
+        <p class="mt-2 text-variant text-sm">Si la IA se equivoca de formato, la app te avisará y te dirá cuántas preguntas ha descartado.</p>`)}
 
-      ${section('💾', '¿Dónde se guardan mis datos?', `
-        <p><b>En tu propio dispositivo</b>, en la memoria del navegador. No hay servidores ni cuentas. Si varias personas usan el mismo dispositivo, cada una puede tener su <b>perfil</b> (el círculo de arriba).</p>
+      ${section('save', '¿Dónde se guardan mis datos?', `
+        <p><b>En tu propio dispositivo</b>, en la memoria del navegador. No hay servidores ni cuentas. Si varias personas usan el mismo dispositivo, cada una puede tener su <b>perfil</b> (el círculo con tu inicial).</p>
         <p class="mt-2">Consecuencias prácticas:</p>
         <ul class="list-disc ml-5 mt-1 space-y-1">
           <li>Todo funciona <b>sin internet</b>.</li>
           <li>El progreso <b>no viaja solo</b> de tu móvil al ordenador. Para pasarlo: <b>Banco → Exportar → Copia de progreso</b>, desbloquea el mismo tema en el otro dispositivo e importa allí el archivo. Se hace una copia por tema y perfil.</li>
           <li>Si borras los datos de navegación o desinstalas, se pierden. <b>Exporta de vez en cuando.</b></li>
         </ul>
-        ${mb ? `<p class="mt-3 text-xs text-slate-400">Ahora mismo ocupas <b>${mb} MB</b> de ${(u.quota / 1073741824).toFixed(1)} GB disponibles.</p>` : ''}`)}
+        ${mb ? `<p class="mt-3 text-xs text-variant">Ahora mismo ocupas <b>${mb} MB</b> de ${(u.quota / 1073741824).toFixed(1)} GB disponibles.</p>` : ''}`)}
 
-      ${section('📱', 'Instalarla como app en el móvil', `
-        <p><b>Android / Chrome:</b> pulsa el botón <b>⤓ Instalar</b> de arriba, o el menú ⋮ → «Añadir a pantalla de inicio».</p>
-        <p class="mt-2"><b>iPhone / Safari:</b> pulsa el botón Compartir <b>􀈂</b> → «Añadir a pantalla de inicio».</p>
-        <p class="mt-2">Aparecerá un icono como cualquier otra app, se abrirá a pantalla completa y funcionará sin conexión.</p>`)}
+      ${section('notifications', 'Recordatorios', `
+        <p>En <b>Ajustes → Recordatorios</b> eliges la hora y los días. Solo te avisa si ese día aún no has practicado, y te dice cuántos días llevas sin hacerlo.</p>
+        <p class="mt-2">Como la app no usa servidores, con ella cerrada el aviso depende del navegador: en Android y en el ordenador puede llegar con retraso, y en iPhone no llega. Si necesitas que suene siempre a su hora, usa <b>Añadir a mi calendario</b>.</p>`)}
 
-      ${section('⌨️', 'Atajos (ordenador)', `
+      ${section('download', 'Instalarla en el móvil o en el ordenador', `
+        <p>Pulsa <b>Instalar</b> arriba o en <b>Ajustes</b>. Si tu navegador no lo permite directamente, verás los pasos para tu dispositivo.</p>
+        <p class="mt-2">Tendrás su icono en el móvil o un acceso directo en el ordenador, se abrirá en su propia ventana y funcionará sin conexión.</p>`)}
+
+      ${section('text_fields', 'Atajos (ordenador)', `
         <div class="grid grid-cols-2 gap-2 text-sm">
           <div><kbd class="px-2 py-1 bg-slate-100 rounded font-mono text-xs">A</kbd>–<kbd class="px-2 py-1 bg-slate-100 rounded font-mono text-xs">D</kbd> Elegir respuesta</div>
           <div><kbd class="px-2 py-1 bg-slate-100 rounded font-mono text-xs">Enter</kbd> Siguiente pregunta</div>
+          <div><kbd class="px-2 py-1 bg-slate-100 rounded font-mono text-xs">← →</kbd> Moverte por el examen</div>
           <div><kbd class="px-2 py-1 bg-slate-100 rounded font-mono text-xs">2</kbd> «Dudé»</div>
           <div><kbd class="px-2 py-1 bg-slate-100 rounded font-mono text-xs">3</kbd> «Lo sabía»</div>
         </div>`)}
 
-      ${section('📋', 'El formato de las preguntas (por si lo escribes a mano)', `
-        <pre class="bg-slate-900 text-slate-100 rounded-xl p-4 text-[11px] overflow-x-auto font-mono">{
+      ${section('description', 'El formato de las preguntas (por si lo escribes a mano)', `
+        <pre class="code rounded-xl p-4 text-xs overflow-x-auto font-mono">{
   "questions": [
     {
       "enunciado": "¿Cuál es la capital de Francia?",
@@ -757,18 +690,18 @@ export async function help(root) {
     }
   ]
 }</pre>
-        <p class="mt-2 text-sm text-slate-600">Lo único delicado: <code class="bg-slate-100 px-1 rounded">correctIndex</code> <b>empieza a contar en 0</b>. Si la correcta es la segunda opción, el valor es <code class="bg-slate-100 px-1 rounded">1</code>.</p>
-        <p class="mt-1 text-sm text-slate-500">Solo <code>enunciado</code>, <code>options</code> y <code>correctIndex</code> son obligatorios.</p>`)}
+        <p class="mt-2 text-sm text-variant">Lo único delicado: <code class="bg-slate-100 px-1 rounded">correctIndex</code> <b>empieza a contar en 0</b>. Si la correcta es la segunda opción, el valor es <code class="bg-slate-100 px-1 rounded">1</code>.</p>
+        <p class="mt-1 text-sm text-variant">Solo <code>enunciado</code>, <code>options</code> y <code>correctIndex</code> son obligatorios.</p>`)}
 
-      ${section('🧯', 'Problemas típicos', `
+      ${section('warning', 'Problemas típicos', `
         <dl class="space-y-2 text-sm">
-          <div><dt class="font-bold">«Error en el JSON»</dt><dd class="text-slate-600">La IA añadió texto o comillas raras. Asegúrate de copiar solo desde <code>{</code> hasta el <code>}</code> final.</dd></div>
-          <div><dt class="font-bold">«X inválidas»</dt><dd class="text-slate-600">Esas preguntas no tenían enunciado, tenían menos de 2 opciones o un <code>correctIndex</code> fuera de rango. Las demás sí se importaron.</dd></div>
-          <div><dt class="font-bold">Reimporté y perdí el progreso</dt><dd class="text-slate-600">No: si la pregunta ya existía, la app conserva su historial y solo actualiza el texto.</dd></div>
+          <div><dt class="font-bold">«Error en el JSON»</dt><dd class="text-variant">La IA añadió texto o comillas raras. Asegúrate de copiar solo desde <code>{</code> hasta el <code>}</code> final.</dd></div>
+          <div><dt class="font-bold">«X inválidas»</dt><dd class="text-variant">Esas preguntas no tenían enunciado, tenían menos de 2 opciones o un <code>correctIndex</code> fuera de rango. Las demás sí se importaron.</dd></div>
+          <div><dt class="font-bold">Reimporté y perdí el progreso</dt><dd class="text-variant">No: si la pregunta ya existía, la app conserva su historial y solo actualiza el texto.</dd></div>
         </dl>`)}
     </div>`;
 }
 
-const section = (icon, title, body) => card(`
-  <h2 class="font-extrabold text-lg flex items-center gap-2 mb-3"><span>${icon}</span>${esc(title)}</h2>
-  <div class="text-slate-700 text-sm leading-relaxed">${body}</div>`);
+const section = (ic, title, body) => card(`
+  <h2 class="text-lg font-medium flex items-center gap-3 mb-3"><span class="badge" style="width:40px;height:40px;border-radius:12px">${icon(ic, 's')}</span>${esc(title)}</h2>
+  <div class="text-sm leading-relaxed">${body}</div>`);

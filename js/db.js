@@ -98,6 +98,9 @@ export const count   = async (store) => wrap((await tx(store)).count());
 export const getAllBy = async (store, index, key) => wrap((await tx(store)).index(index).getAll(key));
 export const countBy  = async (store, index, key) => wrap((await tx(store)).index(index).count(key));
 
+/** Momento de la última respuesta en cualquier tema del perfil, o null. */
+export const lastAttemptAt = async () => (await wrap((await tx('attempts')).index('at').openCursor(null, 'prev')))?.value.at ?? null;
+
 export async function putMany(store, items) {
   const db = await open();
   return new Promise((res, rej) => {

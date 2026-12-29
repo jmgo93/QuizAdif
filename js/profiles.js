@@ -32,4 +32,5 @@ export async function deleteProfile(id) {
     r.onblocked = () => rej(new Error('Ese perfil está abierto en otra pestaña'));
   });
   save(profiles().filter(p => p.id !== id));
+  await (await import('./reminders.js')).removeReminder(id).catch(() => {});
 }
