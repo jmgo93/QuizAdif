@@ -43,6 +43,8 @@ export function buildStudyPrompt(items, { mode = 'explicar', packName = '', refe
     q.options.forEach((o, i) => lines.push(`${LETTERS[i]}) ${o}`));
     lines.push('', `Respuesta del banco: ${LETTERS[q.correctIndex]}`);
     if (withAnswers && Number.isInteger(selected) && q.options[selected] !== undefined) lines.push(`Mi última respuesta equivocada: ${LETTERS[selected]}${times > 1 ? ` (la he fallado ${times} veces)` : ''}`);
+    if (q.ref?.quote) lines.push(`Pasaje del documento (${[q.ref.section, `pág. ${q.ref.page}`].filter(Boolean).join(', ')})${q.ref.status === 'duda' ? ', sin confirmar' : ''}: «${q.ref.quote.replace(/\s*\n\s*/g, ' / ')}»`);
+    if (q.ref?.warn) lines.push(`Aviso: ${q.ref.warn}`);
     if (q.feedback) lines.push(`Explicación del banco: ${q.feedback}`);
     return lines.join('\n');
   }).join('\n\n');

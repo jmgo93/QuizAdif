@@ -29,7 +29,18 @@ export async function listDisciplines() {
   return dirs.map(d => d.name).sort();
 }
 
-/** Lee pack.json y todas las preguntas (preguntas/*.json, en orden alfabético). */
+/** fix: { replace?: { "opción": "nueva" }, answer: "texto de la opción correcta" }. */
+export function corrected(q, { replace = {}, answer }) {
+  for (const old of Object.keys(replace)) if (!q.options.includes(old)) throw new Error(`correcciones.json · ${q.id}: no existe la opción «${old}»`);
+  const options = q.options.map(o => replace[o] ?? o), correctIndex = options.indexOf(answer);
+  if (correctIndex < 0) throw new Error(`correcciones.json · ${q.id}: no existe la opción «${answer}»`);
+  return { options, correctIndex };
+}
+
+/** Archivo PDF de un documento de la disciplina. */
+export const documentPath = (id, doc) => path.join(FUENTES, id, 'documentos', String(doc.file ?? ''));
+
+/** Lee pack.json, todas las preguntas (preguntas/*.json, en orden alfabético) y sus referencias. */
 export async function loadDiscipline(id) {
   const dir = path.join(FUENTES, checkId(id));
   const pack = await readJson(path.join(dir, 'pack.json'));
@@ -43,5 +54,10 @@ export async function loadDiscipline(id) {
       questions.push({ ...q, ...(collection ? { collection } : {}), _file: f });
     }
   }
-  return { ...pack, id, questions };
+  // Correcciones a preguntas importadas: se aplican aquí para que repetir la importación de Word no las deshaga.
+  const fixes = path.join(dir, 'correcciones.json'), pending = new Map(Object.entries(existsSync(fixes) ? await readJson(fixes) : {}));
+  for (const q of questions) if (pending.has(q.id)) { Object.assign(q, corrected(q, pending.get(q.id))); pending.delete(q.id); }
+  if (pending.size) throw new Error(`${id}/correcciones.json: no existen las preguntas ${[...pending.keys()].join(', ')}`);
+  const refs = path.join(dir, 'referencias.json');
+  return { ...pack, id, questions, referencias: existsSync(refs) ? await readJson(refs) : {} };
 }

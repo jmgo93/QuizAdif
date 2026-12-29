@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import { normalizeQuestion, extractQuestions, toStub } from './model.js';
 import { isSealed, openPack, unlockKey } from './pack-crypto.js';
+import { documentsOf, purgeDocuments, readQuotes } from './docs.js';
 import { setTopicVisuals } from './visuals.js';
 
 export const PERSONAL = {
@@ -74,18 +75,41 @@ async function fetchSealed(entry) {
 }
 
 // ---- Instalación ----------------------------------------------------------------
+/** Id con el que se guarda una pregunta. Se aísla por paquete; ADIF conserva los históricos para no perder progreso. */
+const idIn = (pack, id) => (pack.source === 'catalog' && pack.legacyIds ? id : `${pack.id}:${id}`);
+
+/** Incorpora a las preguntas las citas que venían en el archivo de documentos. */
+export async function applyQuotes(pack) {
+  const quotes = await readQuotes(pack); if (!quotes) return;
+  const byId = new Map(Object.entries(quotes).map(([id, text]) => [idIn(pack, id), text]));
+  const changed = (await db.getAllBy('questions', 'packId', pack.id)).filter(q => q.ref?.cited && byId.has(q.id) && q.ref.quote !== byId.get(q.id));
+  await db.putMany('questions', changed.map(q => ({ ...q, ref: { ...q.ref, quote: byId.get(q.id) } })));
+}
+/** Quita del dispositivo los documentos y sus citas. */
+export async function forgetDocuments(pack) {
+  await purgeDocuments(pack);
+  const cited = (await db.getAllBy('questions', 'packId', pack.id)).filter(q => q.ref?.cited && q.ref.quote);
+  await db.putMany('questions', cited.map(q => { const { quote, ...ref } = q.ref; return { ...q, ref }; }));
+}
+
 async function install(record, payload) {
-  // Los ids se aíslan por paquete; ADIF conserva los históricos para no perder progreso.
-  const qid = (id) => (record.source === 'catalog' && payload.legacyIds ? id : `${record.id}:${id}`);
+  const qid = (id) => idIn({ ...payload, ...record }, id);
   const items = extractQuestions(payload).map((q, i) => normalizeQuestion({ ...q, id: qid(q.id ?? `n${i}`), srs: undefined, hist: undefined, bundled: true }))
     .filter(Boolean).map(q => ({ ...q, packId: record.id }));
   if (!items.length) throw new Error('El paquete no contiene preguntas válidas');
+  // Mientras no se cargue el archivo de documentos nuevo, sirven las citas que ya había de la misma página.
+  const known = new Map((await db.getAllBy('questions', 'packId', record.id)).filter(q => q.ref?.quote).map(q => [q.id, q.ref]));
+  for (const q of items) { const old = known.get(q.id); if (q.ref?.cited && old?.page === q.ref.page) q.ref = { ...q.ref, quote: old.quote }; }
   await db.replacePackQuestions(record.id, items);
   const { questions: _q, preguntas: _p, items: _i, id: _id, ...info } = payload;
   const saved = { ...info, ...record, name: info.name ?? record.name, icon: info.icon ?? record.icon ?? '📚',
     description: info.description ?? record.description ?? '', count: items.length, locked: false,
     subtopics: [...items.reduce((m, q) => m.set(q.topic, (m.get(q.topic) ?? 0) + 1), new Map())].map(([name, count]) => ({ name, count })) };
+  for (const k of ['documents', 'quotes']) if (!info[k]) delete saved[k];
+  const before = await db.get('packs', saved.id);
   await db.put('packs', saved);
+  await purgeDocuments(before, [...documentsOf(saved), ...(saved.quotes ? [saved.quotes] : [])]).catch(e => console.warn(e)); // versiones retiradas
+  await applyQuotes(saved).catch(e => console.warn(e));
   if (current?.id === saved.id) use(saved);
   return saved;
 }
@@ -100,13 +124,14 @@ export async function unlock(pack, password) {
   return install({ ...base, version: sealed.version, key, ...(pack.source === 'file' ? { sealed } : {}) }, payload);
 }
 
-/** Bloquea: olvida la clave y borra del dispositivo el texto de las preguntas, no el progreso. */
+/** Bloquea: olvida la clave y borra del dispositivo las preguntas y los documentos, no el progreso. */
 export async function lock(id) {
   const rec = await db.get('packs', id);
   if (!rec) return;
   const { key, version, ...rest } = rec;
   await db.put('packs', { ...rest, locked: true });
   await db.stubPack(id, toStub);
+  await purgeDocuments(rec);
   if (current?.id === id) { current = null; setTopicVisuals({}); await db.setMeta('activePack', null); }
 }
 
@@ -143,6 +168,7 @@ export async function addFromFile(data, fileName = 'paquete') {
 }
 
 export async function remove(id) {
+  await purgeDocuments(await db.get('packs', id));
   await db.deletePack(id);
   if (current?.id === id) { current = null; await db.setMeta('activePack', null); }
 }

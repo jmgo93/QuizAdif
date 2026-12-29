@@ -4,6 +4,7 @@ import * as packs from './packs.js';
 import { failedQuestions, examHistory } from './analytics.js';
 import { MODES, buildStudyPrompt, parseExplanations } from './ai-study.js';
 import { btn, card, copy, download, esc, icon, pageTitle, toast } from './ui.js';
+import { explained } from './model.js';
 import { prompt } from './views.js';
 
 let tab = 'estudiar';
@@ -33,7 +34,7 @@ async function studyTab(root, ctx) {
     ['dudadas', 'Acertadas con dudas', plain(everything.filter(q => doubted.has(q.id)))],
     ['marcadas', 'Marcadas', plain(everything.filter(q => q.bookmarked))],
     ['discrepan', 'La IA encontró una discrepancia', plain(everything.filter(q => q.aiNote?.verdict === 'discrepa'))],
-    ['sinexplicar', 'Sin explicación', plain(questions.filter(q => !q.feedback && !q.aiNote))],
+    ['sinexplicar', 'Sin explicación', plain(questions.filter(q => !explained(q)))],
     ['todas', 'Todas las preguntas', plain(questions)],
     ...examHistory(sessions).reverse().slice(0, 15).map(e => [`examen:${e.id}`, `Fallos de «${e.name}» · ${new Date(e.at).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}`,
       (e.log ?? []).filter(l => !l.correct && byId.has(l.questionId)).map(l => ({ q: byId.get(l.questionId), selected: l.selectedIndex, times: 1 }))]),

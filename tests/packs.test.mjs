@@ -86,7 +86,15 @@ test('la validación detecta bloques desconocidos y repetidas', () => {
 test('todo lo publicado en packs/ está cifrado y coincide con el catálogo', async () => {
   const dir = new URL('../packs/', import.meta.url);
   const { packs } = JSON.parse(await readFile(new URL('index.json', dir), 'utf8'));
-  const files = (await readdir(dir)).filter(f => f !== 'index.json').sort();
+  const entries = (await readdir(dir, { withFileTypes: true })).filter(f => f.name !== 'index.json');
+  const files = entries.filter(f => f.isFile()).map(f => f.name).sort();
+  for (const d of entries.filter(f => f.isDirectory())) {
+    assert.ok(packs.some(p => p.id === d.name), `packs/${d.name} no es de ninguna disciplina`);
+    for (const f of await readdir(new URL(`${d.name}/`, dir))) {
+      assert.match(f, /^[0-9a-f]{24}\.bin$/);
+      assert.doesNotMatch((await readFile(new URL(`${d.name}/${f}`, dir))).subarray(0, 2048).toString('latin1'), /%PDF/);
+    }
+  }
   assert.deepEqual(files, packs.map(p => p.file).sort());
   for (const p of packs) {
     const pack = JSON.parse(await readFile(new URL(p.file, dir), 'utf8'));

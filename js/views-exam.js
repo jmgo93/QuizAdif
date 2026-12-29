@@ -1,6 +1,7 @@
 // Crear un examen: asistente de tres preguntas o configurador avanzado.
 import * as packs from './packs.js';
 import { btn, card, confirmDialog, empty, esc, icon, iconBtn, pageTitle, switchRow, tile, toast } from './ui.js';
+import { explained as isExplained } from './model.js';
 import { topicVisual } from './visuals.js';
 import { EXAM_DEFAULTS, SPLITS, STATES, cleanExam, describeExam, examPlan, examPool, penaltyText } from './exam-config.js';
 
@@ -74,7 +75,7 @@ export async function examBuilder(root, ctx) {
   if (cfg.topics) { cfg.topics = cfg.topics.filter(t => all.includes(t)); if (!cfg.topics.length) cfg.topics = null; }
   cfg.types = cfg.types.filter(t => types.includes(t));
   const topicBlock = new Map(questions.map(q => [q.topic, q.scope]));
-  const explained = questions.filter(q => q.feedback || q.aiNote).length;
+  const explained = questions.filter(isExplained).length;
   const chosen = () => cfg.topics ?? all;
 
   const seg = (attr, list, value, label) => `<div class="segmented" role="group" aria-label="${label}">${list.map(([v, n]) => `<button data-${attr}="${v}" aria-pressed="${String(v) === String(value)}">${n}</button>`).join('')}</div>`;

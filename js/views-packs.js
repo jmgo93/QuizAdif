@@ -1,5 +1,7 @@
 // Pantalla de temas: elegir, desbloquear, bloquear y cargar paquetes.
 import * as packs from './packs.js';
+import { readBundle } from './pack-crypto.js';
+import { loadDocuments } from './views-docs.js';
 import { esc, btn, card, icon, iconBtn, pageTitle, toast, confirmDialog } from './ui.js';
 
 export async function packsView(root, ctx) {
@@ -40,9 +42,9 @@ export async function packsView(root, ctx) {
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${all.map(cardFor).join('')}</div>
       ${card(`
         <h2 class="text-lg font-medium mb-1">Cargar otro paquete</h2>
-        <p class="text-sm text-variant mb-3">Si te han enviado un archivo de tema (.pack.json o .json), ábrelo aquí.</p>
+        <p class="text-sm text-variant mb-3">Si te han enviado un archivo de tema (.pack.json o .json) o de documentos (.bin), ábrelo aquí.</p>
         ${btn(`${icon('upload')}Elegir archivo`, 'data-file', 'ghost')}
-        <input id="packFile" type="file" accept=".json,application/json" hidden>`)}
+        <input id="packFile" type="file" accept=".json,.bin,application/json,application/octet-stream" hidden>`)}
     </div>`;
 
   const open = async (id) => { if (await packs.activate(id)) ctx.go('home'); };
@@ -50,7 +52,7 @@ export async function packsView(root, ctx) {
     const p = all.find(x => x.id === el.dataset.pack), $ = (s) => el.querySelector(s);
     $('[data-open]')?.addEventListener('click', () => open(p.id));
     $('[data-lock]')?.addEventListener('click', async () => {
-      if (!await confirmDialog(`¿Bloquear ${p.name}?`, 'Se borran las preguntas de este dispositivo. Tu progreso se conserva y vuelve al introducir la contraseña.', 'Bloquear', false)) return;
+      if (!await confirmDialog(`¿Bloquear ${p.name}?`, `Se borran las preguntas y los documentos de este dispositivo. Tu progreso se conserva y vuelve al introducir la contraseña.${p.documents?.length ? ' Los documentos tendrás que cargarlos otra vez.' : ''}`, 'Bloquear', false)) return;
       await packs.lock(p.id); toast('Tema bloqueado'); ctx.go('packs');
     });
     $('[data-remove]')?.addEventListener('click', async () => {
@@ -77,6 +79,14 @@ export async function packsView(root, ctx) {
   file.onchange = async () => {
     const f = file.files[0]; if (!f) return;
     try {
+      const bundle = await readBundle(f);
+      if (bundle) {
+        const target = all.find(p => [...p.documents ?? [], p.quotes].some(d => d && bundle.files.some(x => x.file === d.file))) ?? all.find(p => p.id === bundle.pack);
+        if (!target) throw new Error('estos documentos son de un tema que no tienes');
+        if (target.locked) throw new Error(`desbloquea antes «${target.name}»`);
+        if (!await loadDocuments(target, f)) return;
+        await packs.activate(target.id); return ctx.go('docs');
+      }
       const rec = await packs.addFromFile(JSON.parse(await f.text()), f.name);
       toast(rec.locked ? `«${rec.name}» cargado: introduce su contraseña` : `«${rec.name}» listo`);
       ctx.go('packs');

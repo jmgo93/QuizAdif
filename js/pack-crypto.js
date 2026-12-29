@@ -64,3 +64,38 @@ export async function openPack(pack, key) {
   } catch { return null; }
   return JSON.parse(dec.decode(await pipe(body, new DecompressionStream('gzip'))));
 }
+
+// ---- Documentos ----
+// Cada PDF es un archivo aparte, cifrado con la misma clave de contenido: vector de inicio (12 bytes) + datos.
+/** key: clave de contenido en base64. name se autentica: un documento no se puede hacer pasar por otro. */
+export async function sealFile(bytes, key, name) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(name) }, await contentKey(fromB64(key), ['encrypt']), bytes);
+  const out = new Uint8Array(12 + data.byteLength); out.set(iv); out.set(new Uint8Array(data), 12);
+  return out;
+}
+/** Devuelve el documento en claro o null si la clave no corresponde o el archivo está dañado. */
+export async function openFile(sealed, key, name) {
+  const bytes = new Uint8Array(sealed);
+  try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: enc.encode(name) }, key, bytes.subarray(12))); }
+  catch { return null; }
+}
+
+// Archivo de documentos (<tema>-documentos.bin): varios PDF ya cifrados en un solo archivo que se entrega aparte.
+// Firma (8 bytes) + tamaño del índice (4) + índice JSON { pack, files: [{ file, size }] } + documentos seguidos.
+const BUNDLE = 'QUIZDOC1';
+export function bundleHead(pack, files) {
+  const index = enc.encode(JSON.stringify({ pack, files })), out = new Uint8Array(12 + index.length);
+  out.set(enc.encode(BUNDLE)); new DataView(out.buffer).setUint32(8, index.length); out.set(index, 12);
+  return out;
+}
+/** blob: Blob o File. Devuelve { pack, files: [{ file, size, start }] } o null si no es un archivo de documentos. */
+export async function readBundle(blob) {
+  const head = await blob.slice(0, 12).arrayBuffer();
+  if (head.byteLength < 12 || dec.decode(head.slice(0, 8)) !== BUNDLE) return null;
+  let start = 12 + new DataView(head).getUint32(8);
+  try {
+    const { pack, files } = JSON.parse(dec.decode(await blob.slice(12, start).arrayBuffer()));
+    return { pack, files: files.map(f => { const at = start; start += f.size; return { file: String(f.file), size: f.size, start: at }; }), complete: blob.size === start };
+  } catch { return null; }
+}

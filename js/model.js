@@ -52,6 +52,7 @@ export function normalizeQuestion(raw) {
     status: ['draft', 'reviewed', 'verified'].includes(raw.status) ? raw.status : 'draft',
     bundled: Boolean(raw.bundled),
     collection: String(raw.collection ?? ''),
+    ...(raw.ref && typeof raw.ref === 'object' ? { ref: raw.ref } : {}), // pasaje del documento que responde (scripts/referencias.mjs)
     fixedOrder: Boolean(raw.fixedOrder), // las opciones se citan entre sí («A y B son correctas»): no barajar
     difficulty: clamp(Number(raw.difficulty ?? raw.dificultad ?? 2), 1, 3),
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
@@ -71,6 +72,9 @@ export const blankQuestion = () => ({
   difficulty: 2, tags: [], source: '', bookmarked: false, mistakeDebt: 0,
   createdAt: Date.now(), srs: newSrs(), hist: newHist(),
 });
+
+/** Tiene explicación: del banco, de la IA o el pasaje del documento que la responde. */
+export const explained = (q) => Boolean(q.feedback || q.aiNote || (q.ref?.quote && q.ref.status !== 'duda'));
 
 export const resetProgress = (q) => ({ ...q, srs: newSrs(), hist: newHist(), mistakeDebt: 0, bookmarked: false });
 
