@@ -1,10 +1,11 @@
-// Service worker: app-shell offline. Sube CACHE al desplegar cambios.
-const CACHE = 'quizadif-v21';
+// Service worker: app-shell offline y recordatorios. Sube CACHE al desplegar cambios.
+importScripts('./js/reminder-core.js');
+const CACHE = 'quizmaster-v26';
 const SHELL = [
-  './', './index.html', './manifest.webmanifest',
+  './', './index.html', './manifest.webmanifest', './css/m3.css',
   './js/app.js', './js/db.js', './js/model.js', './js/quiz.js', './js/ui.js', './js/views.js', './js/visuals.js',
-  './bank/questions.json', './bank/editorial-expansion.json', './bank/editorial-code-ethics.json', './bank/editorial-code-ethics-extra.json', './bank/editorial-drc.json', './bank/editorial-drc-extra.json', './bank/editorial-equality.json', './bank/editorial-equality-extra.json', './bank/editorial-pe2030.json', './bank/editorial-pe2030-extra.json', './bank/editorial-risks.json', './bank/editorial-risks-extra.json', './bank/editorial-earthworks.json', './bank/editorial-earthworks-extra.json', './bank/editorial-cab.json', './bank/editorial-cab-extra.json', './bank/editorial-turnouts.json', './bank/editorial-turnouts-extra.json', './bank/editorial-construction-safety.json', './bank/editorial-construction-safety-extra.json', './bank/editorial-railway-works.json', './bank/editorial-railway-works-extra.json', './bank/editorial-maintenance.json', './bank/editorial-maintenance-extra.json', './bank/editorial-designation.json', './bank/editorial-designation-extra.json', './bank/editorial-compatible-works.json', './bank/editorial-compatible-works-extra.json', './vendor/tailwindcss.js',
-  './icons/favicon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
+  './js/packs.js', './js/pack-crypto.js', './js/transfer.js', './js/views-packs.js', './js/profiles.js', './js/analytics.js', './js/ai-study.js', './js/charts.js', './js/views-stats.js', './js/views-ai.js', './js/views-profiles.js', './js/icons.js', './js/exam-config.js', './js/views-exam.js', './js/reminder-core.js', './js/reminders.js', './js/views-settings.js', './js/install.js', './packs/index.json', './vendor/tailwindcss.js', './vendor/roboto-flex.woff2',
+  './icons/favicon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/badge-96.png',
 ];
 
 self.addEventListener('install', e => {
@@ -15,22 +16,57 @@ self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// Navegación → network-first (para recibir actualizaciones), resto → stale-while-revalidate.
+// La página y su código salen siempre de la misma caché: mezclar versiones rompería la app.
+// Una versión nueva se descarga entera al cambiar CACHE y entonces sustituye a la anterior.
 self.addEventListener('fetch', e => {
   const { request } = e;
   if (request.method !== 'GET') return;
+  const cached = async (key) => (await caches.open(CACHE)).match(key);
 
   if (request.mode === 'navigate') {
-    e.respondWith(fetch(request).catch(() => caches.match('./index.html')));
+    e.respondWith(cached('./index.html').then(hit => hit ?? fetch(request)));
     return;
   }
-  e.respondWith(
-    caches.match(request).then(hit => {
-      const net = fetch(request).then(res => {
-        if (res.ok) caches.open(CACHE).then(c => c.put(request, res.clone()));
-        return res;
-      }).catch(() => hit);
-      return hit || net;
-    })
-  );
+  // Paquetes → network-first: siempre la versión vigente; la copia permite desbloquear sin conexión si ya se descargó.
+  if (new URL(request.url).pathname.includes('/packs/')) {
+    e.respondWith(fetch(request).then(res => {
+      if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(c => c.put(request, copy))); }
+      return res;
+    }).catch(async () => (await cached(request)) ?? Response.error()));
+    return;
+  }
+  e.respondWith(cached(request).then(hit => hit ?? fetch(request)));
+});
+
+// ---- Recordatorios: los guarda js/reminders.js, uno por perfil ----
+const reminders = (mode, fn) => new Promise((res, rej) => {
+  const r = indexedDB.open('quiz-recordatorios', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('r', { keyPath: 'id' });
+  r.onerror = () => rej(r.error);
+  r.onsuccess = () => {
+    const t = r.result.transaction('r', mode), q = fn(t.objectStore('r'));
+    t.oncomplete = () => { r.result.close(); res(q.result); };
+    t.onerror = () => { r.result.close(); rej(t.error); };
+  };
+});
+let checking = Promise.resolve(); // de uno en uno: dos avisos simultáneos no deben duplicar la notificación
+const remind = () => (checking = checking.then(async () => {
+  if (Notification.permission !== 'granted') return;
+  for (const rec of await reminders('readonly', s => s.getAll())) {
+    const now = Date.now();
+    if (!self.Recordatorio.isDue(rec, now)) continue;
+    await reminders('readwrite', s => s.put({ ...rec, shown: now }));
+    const { title, body } = self.Recordatorio.message(rec, now);
+    await self.registration.showNotification(title, { body, lang: 'es', tag: `recordatorio-${rec.id}`, icon: './icons/icon-192.png', badge: './icons/badge-96.png', data: { url: './index.html#/home' } });
+  }
+}).catch(e => console.warn('Recordatorio', e)));
+
+self.addEventListener('periodicsync', e => { if (e.tag === 'recordatorio') e.waitUntil(remind()); });
+self.addEventListener('message', e => { if (e.data === 'recordatorio') e.waitUntil(remind()); });
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const [open] = await self.clients.matchAll({ type: 'window' }); // una sesión a medias no se interrumpe: solo se trae al frente
+    return open ? open.focus() : self.clients.openWindow(e.notification.data?.url ?? './index.html');
+  })());
 });

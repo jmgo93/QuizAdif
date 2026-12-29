@@ -1,20 +1,15 @@
-const TOPIC_VISUALS = {
-  'Código Ético y gestión': ['📜', '#fff7d6', '#e9c96b'],
-  'Declaración sobre la Red': ['🌐', '#e5f1ff', '#85b7e8'],
-  'II Plan de Igualdad': ['⚖️', '#fde8f2', '#e6a1bf'],
-  'Plan Estratégico 2030': ['🧭', '#eee9ff', '#ac9be8'],
-  'Información y gestión de riesgos': ['🛡️', '#ddf7f7', '#79caca'],
-  'Inspección de obras de tierra': ['⛰️', '#ffeddd', '#dda77a'],
-  'Vigilancia de vía en cabina': ['🚆', '#e2f7e8', '#87c89a'],
-  'Inspección de aparatos de vía': ['🔀', '#e8ecff', '#99a8e6'],
-  'Seguridad en obras de construcción': ['🦺', '#fff6cf', '#dec467'],
-  'Trabajos y pruebas ferroviarias': ['🚧', '#ffe7e4', '#df9991'],
-  'Mantenimiento de infraestructura y vía': ['🔧', '#dcf8ef', '#79c5ab'],
-  'Designación de vías y componentes': ['🛤️', '#edf1f5', '#a3afbb'],
-  'Trabajos compatibles con la circulación': ['🚦', '#f8e7ff', '#c79add'],
-};
+// Icono y color de cada tema: los define el paquete; si no, se asigna uno estable según el nombre.
+const PALETTE = [['#e5f1ff', '#85b7e8'], ['#fff7d6', '#e9c96b'], ['#e2f7e8', '#87c89a'], ['#fde8f2', '#e6a1bf'], ['#eee9ff', '#ac9be8'], ['#ddf7f7', '#79caca'], ['#ffeddd', '#dda77a']];
+let topics = {};
+export const setTopicVisuals = (map) => { topics = map ?? {}; };
 
-export const topicVisual = topic => TOPIC_VISUALS[topic] || ['📚', '#f1f5f9', '#cbd5e1'];
+const color = (v) => (/^#[0-9a-f]{3,8}$/i.test(v ?? '') ? v : null); // se inserta en style=""
+const icon = (v) => String(v ?? '').replace(/[<>&"']/g, '').slice(0, 8);
+export const topicVisual = (topic) => {
+  const hash = [...String(topic)].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 0);
+  const [bg, border] = PALETTE[hash % PALETTE.length], own = Object.hasOwn(topics, topic) ? topics[topic] : [];
+  return [icon(own[0]) || '📚', color(own[1]) ?? bg, color(own[2]) ?? border];
+};
 
 export const categoryIcon = category => {
   const c = String(category || '').toLowerCase();
