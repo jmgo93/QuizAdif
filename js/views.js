@@ -1,16 +1,23 @@
 // Vistas de la aplicación.
 import * as db from './db.js';
 import {
-  normalizeQuestion, extractQuestions, dedupeKey, blankQuestion, summarize,
+  normalizeQuestion, resetProgress, blankQuestion, summarize,
   dailySeries, streakDays, mastery, isDue, relTime, clamp,
 } from './model.js';
 import { h, esc, btn, card, stat, bar, empty, toast, copy, download, confirmDialog, barChart } from './ui.js';
 import { topicVisual, categoryIcon } from './visuals.js';
+import * as packs from './packs.js';
+import { buildBackup, importData, ownQuestions } from './transfer.js';
+import { isSealed } from './pack-crypto.js';
+import { examReady, examSize } from './quiz.js';
+
+const blockOptions = (selected) => packs.blocks().map(b => `<option value="${esc(b.id)}" ${b.id === selected ? 'selected' : ''}>${esc(b.icon)} ${esc(b.name)}</option>`).join('');
+const manyBlocks = () => packs.blocks().length > 1;
 
 // ---------------------------------------------------------------- HOME
 export async function home(root, ctx) {
-  const qs = await db.getAll('questions');
-  const attempts = await db.getAll('attempts');
+  const qs = await packs.questions();
+  const attempts = await packs.attempts();
   const s = summarize(qs, attempts);
   const streak = streakDays(attempts);
 
@@ -20,12 +27,13 @@ export async function home(root, ctx) {
         ${card(`
           <div class="text-center py-4">
             <div class="text-5xl mb-4">👋</div>
-            <h1 class="text-2xl font-extrabold mb-2">Bienvenido a QuizAdif</h1>
-            <p class="text-slate-500 text-sm mb-7 leading-relaxed">Estudia con tests, repite lo que fallas en el momento justo y mide tu progreso. Todo se guarda en tu dispositivo y funciona sin conexión.</p>
+            <h1 class="text-2xl font-extrabold mb-2">${esc(packs.active().icon)} ${esc(packs.active().name)}</h1>
+            <p class="text-slate-500 text-sm mb-7 leading-relaxed">Aquí todavía no hay preguntas. Añade las tuyas para estudiar con tests, repetir lo que fallas en el momento justo y medir tu progreso.</p>
             <div class="flex flex-col gap-2">
               ${btn('📥 Importar preguntas (JSON)', 'data-nav="bank"').replace('py-2.5', 'py-3.5')}
               ${btn('✍️ Crear mi primera pregunta', 'data-new', 'ghost').replace('py-2.5', 'py-3.5')}
               ${btn('🤖 Generar preguntas con IA', 'data-nav="prompt"', 'ghost').replace('py-2.5', 'py-3.5')}
+              ${btn('📚 Cambiar de disciplina', 'data-nav="packs"', 'ghost').replace('py-2.5', 'py-3.5')}
               ${btn('📘 ¿Cómo funciona esto?', 'data-nav="help"', 'ghost').replace('py-2.5', 'py-3.5')}
             </div>
           </div>`)}
@@ -37,6 +45,10 @@ export async function home(root, ctx) {
   const dueNow = s.due;
   root.innerHTML = `
     <div class="fade-in space-y-5">
+      <div class="flex items-center justify-between gap-3">
+        <h1 class="text-xl font-extrabold min-w-0 truncate">${esc(packs.active().icon)} ${esc(packs.active().name)}</h1>
+        <button data-nav="packs" class="shrink-0 text-xs font-bold text-brand-600 hover:underline">Cambiar disciplina</button>
+      </div>
       ${dueNow ? `
       <div class="bg-gradient-to-br from-brand-600 to-brand-900 text-white rounded-2xl p-5 md:p-6 shadow-lg">
         <div class="flex items-center justify-between gap-4">
@@ -78,7 +90,7 @@ export async function home(root, ctx) {
     </div>`;
 
   root.querySelector('[data-review]')?.addEventListener('click', () => ctx.go('study', { auto: 'review' }));
-  root.querySelector('[data-exam]')?.addEventListener('click', () => ctx.go('study', { auto: 'exam-combined' }));
+  root.querySelector('[data-exam]')?.addEventListener('click', () => ctx.go('study', { auto: `exam-${packs.exams().at(-1).id}` }));
   root.querySelector('[data-weak]')?.addEventListener('click', () => ctx.go('study', { auto: 'weak' }));
 }
 
@@ -99,21 +111,21 @@ const masteryBars = (s) => {
 
 // ---------------------------------------------------------------- STUDY (setup)
 export async function study(root, ctx) {
-  const qs = await db.getAll('questions');
+  const qs = await packs.questions();
   if (!qs.length) { root.innerHTML = empty('Sin preguntas', 'Importa o crea preguntas antes de estudiar.', btn('Ir al banco', 'data-nav="bank"')); return; }
 
-  const prefs = await db.getMeta('studyPrefs', { scope: 'all', topic:'ALL', category: 'ALL', questionType:'ALL', limit: 20, shuffleOptions: true });
+  const prefs = await packs.getPref('studyPrefs', { scope: 'all', topic:'ALL', category: 'ALL', questionType:'ALL', limit: 20, shuffleOptions: true });
 
   root.innerHTML = `
     <div class="fade-in max-w-2xl mx-auto space-y-4">
       <h1 class="text-2xl font-extrabold">Configurar sesión</h1>
 
       ${card(`
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bloque</label>
-        <select id="scope" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white">
-          <option value="all">🗂️ General + Específico</option>
-        </select>
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mt-5 mb-2">Tema</label>
+        <div ${manyBlocks() ? '' : 'hidden'} class="mb-5">
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bloque</label>
+          <select id="scope" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white"></select>
+        </div>
+        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Tema</label>
         <select id="topic" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 font-semibold bg-white">
           <option value="ALL">Todos los temas</option>
         </select>
@@ -149,9 +161,7 @@ export async function study(root, ctx) {
       </div>
       <h2 class="text-xl font-extrabold pt-4">Simulacros</h2>
       <div class="grid md:grid-cols-3 gap-3">
-        ${modeCard('exam-general','📘','General · 10','10 preguntas · cada 3 fallos restan 1 punto.','amber',qs.filter(q=>q.scope==='general').length<10)}
-        ${modeCard('exam-specific','🛠️','Específico · 20','20 preguntas · cada 3 fallos restan 1 punto.','amber',qs.filter(q=>q.scope==='specific').length<20)}
-        ${modeCard('exam-combined','🏁','Completo · 30','10 generales + 20 específicas · penalización por fallos.','amber',qs.filter(q=>q.scope==='general').length<10||qs.filter(q=>q.scope==='specific').length<20)}
+        ${packs.exams().map(x => modeCard(`exam-${esc(x.id)}`, esc(x.icon ?? '🏁'), `${esc(x.name)} · ${examSize(x)}`, examDesc(x), 'amber', !examReady(x, qs))).join('')}
       </div>
     </div>`;
 
@@ -159,7 +169,7 @@ export async function study(root, ctx) {
   $('#limit').oninput = e => $('#limitVal').textContent = e.target.value;
 
   const selection = {
-    scope: ['all','general','specific'].includes(prefs.scope) ? prefs.scope : 'all',
+    scope: packs.blocks().some(b => b.id === prefs.scope) ? prefs.scope : 'all',
     topic: prefs.topic || 'ALL', category: prefs.category || 'ALL', questionType: prefs.questionType || 'ALL',
   };
   const counts = (items, key) => [...items.reduce((map, q) => {
@@ -182,7 +192,7 @@ export async function study(root, ctx) {
     const available = selection.questionType === 'ALL' ? categorised : categorised.filter(q => q.questionType === selection.questionType);
     const max = Math.max(1, Math.min(100, available.length));
     $('#availableCount').textContent = available.length;
-    $('#filterSummary').className = `mt-4 rounded-xl border px-4 py-3 text-sm ${selection.scope === 'specific' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-blue-200 bg-blue-50 text-blue-900'}`;
+    $('#filterSummary').className = `mt-4 rounded-xl border px-4 py-3 text-sm ${((c) => `border-${c}-200 bg-${c}-50 text-${c}-900`)(selection.scope === 'all' ? 'blue' : packs.blockOf(selection.scope).color)}`;
     $('#limit').max = max; $('#limitMax').textContent = max;
     if (+$('#limit').value > max) $('#limit').value = max;
     if (+$('#limit').value < 1) $('#limit').value = 1;
@@ -202,7 +212,7 @@ export async function study(root, ctx) {
       if (button) button.disabled = count === 0;
     });
   };
-  $('#scope').innerHTML = `<option value="all">🗂️ General + Específico (${qs.length})</option><option value="general">📘 General (${qs.filter(q=>q.scope==='general').length})</option><option value="specific">🛠️ Específico (${qs.filter(q=>q.scope==='specific').length})</option>`;
+  $('#scope').innerHTML = `<option value="all">🗂️ Todos los bloques (${qs.length})</option>` + packs.blocks().map(b => `<option value="${esc(b.id)}">${esc(b.icon)} ${esc(b.name)} (${qs.filter(q => q.scope === b.id).length})</option>`).join('');
   $('#scope').value = selection.scope;
   $('#scope').onchange = e => { selection.scope = e.target.value; selection.topic = selection.category = selection.questionType = 'ALL'; refreshFilters(); };
   $('#topic').onchange = e => { selection.topic = e.target.value; selection.category = selection.questionType = 'ALL'; refreshFilters(); };
@@ -222,15 +232,17 @@ export async function study(root, ctx) {
       mode: isExam ? 'exam' : (['weak','new','mistakes','bookmarked'].includes(mode) ? 'practice' : mode),
       onlyWeak: mode === 'weak',
       state: ['new','mistakes','bookmarked'].includes(mode) ? mode : 'all',
-      examType: isExam ? mode.replace('exam-','') : null,
+      exam: isExam ? packs.exams().find(x => `exam-${x.id}` === mode) : null,
     };
-    await db.setMeta('studyPrefs', { scope:cfg.scope, topic:cfg.topic, category: cfg.category, questionType:cfg.questionType, limit: +$('#limit').value, shuffleOptions: cfg.shuffleOptions });
+    await packs.setPref('studyPrefs', { scope:cfg.scope, topic:cfg.topic, category: cfg.category, questionType:cfg.questionType, limit: +$('#limit').value, shuffleOptions: cfg.shuffleOptions });
     ctx.launch(cfg);
   };
   root.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => launch(b.dataset.mode));
 
   if (ctx.params.auto) launch(ctx.params.auto);
 }
+
+const examDesc = (x) => `${x.parts && Object.keys(x.parts).length > 1 ? Object.entries(x.parts).map(([b, n]) => `${n} de ${esc(packs.blockOf(b).name)}`).join(' + ') : `${examSize(x)} preguntas`} · ${x.penalty ? `cada ${x.penalty} fallos restan 1 punto` : 'los fallos no restan'}.`;
 
 const modeCard = (mode, icon, title, desc, color, disabled = false) => `
   <button data-mode="${mode}" ${disabled ? 'disabled' : ''} class="text-left bg-white border-2 border-slate-200 hover:border-${color}-500 rounded-2xl p-5 flex items-center gap-4 transition active:scale-[.99] disabled:opacity-40 disabled:pointer-events-none">
@@ -244,7 +256,7 @@ const modeCard = (mode, icon, title, desc, color, disabled = false) => `
 
 // ---------------------------------------------------------------- BANK
 export async function bank(root, ctx) {
-  const qs = await db.getAll('questions');
+  const qs = await packs.questions();
   const cats = [...new Set(qs.map(q => q.category))].sort();
   const topics = [...new Set(qs.map(q => q.topic))].sort();
   let filter = { text: '', scope: 'ALL', topic: 'ALL', category: 'ALL', state: 'ALL' };
@@ -280,7 +292,7 @@ export async function bank(root, ctx) {
       ${qs.length ? `
       <div class="flex gap-2 flex-wrap">
         <input id="q" placeholder="🔍 Buscar…" class="flex-1 min-w-[180px] border-2 border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold focus:border-brand-500 focus:ring-0">
-        <select id="fscope" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">🗂️ Ambos bloques</option><option value="general">📘 General</option><option value="specific">🛠️ Específico</option></select>
+        <select id="fscope" ${manyBlocks() ? '' : 'hidden'} class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">🗂️ Todos los bloques</option>${blockOptions()}</select>
         <select id="ftopic" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">📚 Todos los temas</option>${topics.map(t => `<option value="${esc(t)}">${topicVisual(t)[0]} ${esc(t)}</option>`).join('')}</select>
         <select id="fcat" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white"><option value="ALL">🏷️ Todas las categorías</option>${cats.map(c => `<option value="${esc(c)}">${categoryIcon(c)} ${esc(c)}</option>`).join('')}</select>
         <select id="fst" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold bg-white">
@@ -296,24 +308,14 @@ export async function bank(root, ctx) {
   // --- importación
   const doImport = async (text, name = 'JSON') => {
     try {
-      const raw = extractQuestions(JSON.parse(text));
-      const existing = await db.getAll('questions');
-      const byKey = new Map(existing.map(q => [dedupeKey(q), q]));
-      const byId = new Map(existing.map(q => [q.id, q]));
-
-      let added = 0, dup = 0, bad = 0;
-      const batch = [];
-      for (const r of raw) {
-        const q = normalizeQuestion(r);
-        if (!q) { bad++; continue; }
-        const prev = byId.get(q.id) ?? byKey.get(dedupeKey(q));
-        if (prev) { // conserva progreso, actualiza contenido
-          batch.push({ ...q, id: prev.id, srs: prev.srs, hist: prev.hist });
-          dup++;
-        } else { batch.push(q); byKey.set(dedupeKey(q), q); added++; }
+      const data = JSON.parse(text);
+      if (isSealed(data)) {
+        const rec = await packs.addFromFile(data, name);
+        toast(`«${rec.name}» cargada: introduce su contraseña`);
+        return ctx.go('packs');
       }
-      if (batch.length) await db.putMany('questions', batch);
-      toast(`${added} nuevas · ${dup} actualizadas${bad ? ` · ${bad} inválidas` : ''}`, bad ? 'warn' : 'ok');
+      const r = await importData(data);
+      toast([`${r.added} nuevas`, `${r.updated} actualizadas`, r.progress && `${r.progress} con progreso`, r.bad && `${r.bad} inválidas`].filter(Boolean).join(' · '), r.bad ? 'warn' : 'ok');
       ctx.go('bank');
     } catch (e) {
       toast(`Error en ${name}: ${e.message}`, 'err');
@@ -354,12 +356,12 @@ export async function bank(root, ctx) {
     list.innerHTML = page.map(q => {
       const m = mastery(q);
       const rate = q.hist.seen ? Math.round(100 * q.hist.correct / q.hist.seen) : null;
-      const [topicIcon, topicBg, topicBorder] = topicVisual(q.topic);
+      const [topicIcon, topicBg, topicBorder] = topicVisual(q.topic), block = packs.blockOf(q.scope);
       return `
       <article class="rounded-2xl p-4 flex flex-col gap-3 min-h-[210px] shadow-sm transition hover:-translate-y-0.5 hover:shadow-md" style="background:${topicBg};border:1px solid ${topicBorder}">
         <div class="flex items-start gap-2">
           <span class="text-2xl" aria-hidden="true">${topicIcon}</span>
-          <div class="min-w-0 flex-1"><span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide ${q.scope==='specific'?'bg-emerald-100 text-emerald-800':'bg-blue-100 text-blue-800'}">${q.scope==='specific'?'🛠️ Específico':'📘 General'}</span><p class="text-xs font-extrabold text-slate-600 mt-1 line-clamp-2">${esc(q.topic)}</p></div>
+          <div class="min-w-0 flex-1">${manyBlocks() ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-${block.color}-100 text-${block.color}-800">${esc(block.icon)} ${esc(block.name)}</span>` : ''}<p class="text-xs font-extrabold text-slate-600 mt-1 line-clamp-2">${esc(q.topic)}</p></div>
         </div>
         <p class="font-bold text-sm leading-snug line-clamp-4 flex-1">${esc(q.enunciado)}</p>
         <div class="flex flex-wrap gap-1.5 text-[10px] font-bold">
@@ -370,8 +372,8 @@ export async function bank(root, ctx) {
             <span class="px-2 py-0.5 rounded-full bg-white/70 text-slate-500">Repaso ${relTime(q.srs.dueAt)}</span>
         </div>
         <div class="flex justify-end gap-1 border-t border-slate-900/10 pt-2">
-          <button data-edit="${q.id}" class="w-8 h-8 rounded-lg hover:bg-white/80 grid place-items-center" title="Editar" aria-label="Editar pregunta">✎</button>
-          <button data-del="${q.id}" class="w-8 h-8 rounded-lg hover:bg-rose-50 text-rose-500 grid place-items-center" title="Eliminar" aria-label="Eliminar pregunta">🗑</button>
+          <button data-edit="${esc(q.id)}" class="w-8 h-8 rounded-lg hover:bg-white/80 grid place-items-center" title="Editar" aria-label="Editar pregunta">✎</button>
+          <button data-del="${esc(q.id)}" class="w-8 h-8 rounded-lg hover:bg-rose-50 text-rose-500 grid place-items-center" title="Eliminar" aria-label="Eliminar pregunta">🗑</button>
         </div>
       </article>`;
     }).join('') + (visibleCount < f.length ? `<div class="pt-3 text-center md:col-span-2 xl:col-span-3"><button data-more class="bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl px-6 py-3">Cargar ${Math.min(PAGE_SIZE, f.length-visibleCount)} más</button></div>` : '');
@@ -423,6 +425,14 @@ function editor(root, ctx, q0, isNew) {
         <textarea id="f" rows="3" class="w-full border-2 border-slate-200 rounded-xl p-3 focus:border-brand-500 focus:ring-0">${esc(q.feedback)}</textarea>
 
         <div class="grid grid-cols-2 gap-3 mt-4">
+          <div ${manyBlocks() ? '' : 'hidden'}>
+            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Bloque</label>
+            <select id="b" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">${blockOptions(q.scope)}</select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Tema</label>
+            <input id="t" value="${esc(q.topic)}" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 focus:border-brand-500 focus:ring-0">
+          </div>
           <div>
             <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Categoría</label>
             <input id="c" value="${esc(q.category)}" class="w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 focus:border-brand-500 focus:ring-0">
@@ -455,7 +465,7 @@ function editor(root, ctx, q0, isNew) {
       sync();
       const norm = normalizeQuestion(q);
       if (!norm) return toast('Falta el enunciado o hay menos de 2 opciones con texto', 'err');
-      await db.put('questions', { ...norm, id: q.id, srs: q.srs, hist: q.hist });
+      await db.put('questions', { ...norm, id: q.id, packId: packs.active().id, srs: q.srs, hist: q.hist });
       toast(isNew ? 'Pregunta creada' : 'Cambios guardados');
       el.remove(); ctx.go('bank');
     };
@@ -463,6 +473,8 @@ function editor(root, ctx, q0, isNew) {
   const sync = () => {
     q.enunciado = el.querySelector('#e').value;
     q.feedback = el.querySelector('#f').value;
+    q.scope = el.querySelector('#b').value || packs.blocks()[0].id;
+    q.topic = el.querySelector('#t').value;
     q.category = el.querySelector('#c').value;
     q.difficulty = +el.querySelector('#d').value;
     el.querySelectorAll('[data-opt]').forEach(i => q.options[+i.dataset.opt] = i.value);
@@ -473,36 +485,33 @@ function editor(root, ctx, q0, isNew) {
 
 // ---------------------------------------------------------------- EXPORT
 async function exportDialog(ctx) {
-  const questions = await db.getAll('questions');
-  const attempts = await db.getAll('attempts');
-  const sessions = await db.getAll('sessions');
+  const pack = packs.active(), own = await ownQuestions();
   const date = new Date().toISOString().slice(0, 10);
 
   const el = h(`
     <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4">
       <div class="bg-white w-full md:max-w-md rounded-t-2xl md:rounded-2xl p-6 fade-in">
         <h2 class="text-xl font-extrabold mb-1">Exportar</h2>
-        <p class="text-slate-500 text-sm mb-5">Guarda una copia o llévala a otro dispositivo.</p>
+        <p class="text-slate-500 text-sm mb-5">${esc(pack.icon)} ${esc(pack.name)}: guarda una copia o llévala a otro dispositivo.</p>
         <div class="flex flex-col gap-2">
-          ${btn('💾 Copia completa (preguntas + progreso)', 'data-full').replace('py-2.5', 'py-3 text-left')}
-          ${btn('📄 Solo preguntas (para compartir)', 'data-only', 'ghost').replace('py-2.5', 'py-3 text-left')}
-          ${btn('📋 Copiar al portapapeles', 'data-clip', 'ghost').replace('py-2.5', 'py-3 text-left')}
-          ${btn('🗑️ Borrar todos los datos', 'data-wipe', 'danger').replace('py-2.5', 'py-3 text-left')}
+          ${btn('💾 Copia de progreso (y preguntas propias)', 'data-full').replace('py-2.5', 'py-3 text-left')}
+          ${btn(`📄 Solo mis preguntas (${own.length})`, `data-only ${own.length ? '' : 'disabled'}`, 'ghost').replace('py-2.5', 'py-3 text-left')}
+          ${btn('📋 Copiar mis preguntas', `data-clip ${own.length ? '' : 'disabled'}`, 'ghost').replace('py-2.5', 'py-3 text-left')}
+          ${btn('🗑️ Reiniciar esta disciplina', 'data-wipe', 'danger').replace('py-2.5', 'py-3 text-left')}
           ${btn('Cerrar', 'data-close', 'ghost').replace('py-2.5', 'py-3')}
         </div>
       </div>
     </div>`);
-  const full = () => JSON.stringify({ version: 1, exportedAt: Date.now(), questions, attempts, sessions }, null, 2);
-  const only = () => JSON.stringify({ questions: questions.map(({ srs, hist, ...q }) => q) }, null, 2);
+  const only = () => JSON.stringify({ questions: own }, null, 2);
 
-  el.querySelector('[data-full]').onclick = () => { download(`quizadif-backup-${date}.json`, full()); el.remove(); };
-  el.querySelector('[data-only]').onclick = () => { download(`preguntas-${date}.json`, only()); el.remove(); };
+  el.querySelector('[data-full]').onclick = async () => { download(`quiz-${pack.id}-progreso-${date}.json`, JSON.stringify(await buildBackup(), null, 2)); el.remove(); };
+  el.querySelector('[data-only]').onclick = () => { download(`preguntas-${pack.id}-${date}.json`, only()); el.remove(); };
   el.querySelector('[data-clip]').onclick = () => { copy(only()); el.remove(); };
   el.querySelector('[data-wipe]').onclick = async () => {
     el.remove();
-    if (await confirmDialog('¿Borrar TODO?', 'Se eliminarán preguntas, progreso e historial. Exporta antes si quieres conservarlos.', 'Borrar todo')) {
-      await Promise.all(['questions', 'attempts', 'sessions'].map(s => db.clear(s)));
-      toast('Datos borrados'); ctx.go('home');
+    if (await confirmDialog(`¿Reiniciar ${pack.name}?`, 'Se borran tu progreso, tu historial y las preguntas que hayas añadido a esta disciplina. Exporta antes si quieres conservarlos.', 'Reiniciar')) {
+      await db.resetPack(pack.id, resetProgress, true);
+      toast('Disciplina reiniciada'); ctx.go('home');
     }
   };
   el.querySelector('[data-close]').onclick = () => el.remove();
@@ -512,9 +521,9 @@ async function exportDialog(ctx) {
 
 // ---------------------------------------------------------------- STATS
 export async function stats(root) {
-  const qs = await db.getAll('questions');
-  const attempts = await db.getAll('attempts');
-  const sessions = await db.getAll('sessions');
+  const qs = await packs.questions();
+  const attempts = await packs.attempts();
+  const sessions = await packs.sessions();
   if (!attempts.length) { root.innerHTML = empty('Aún sin datos', 'Completa una sesión de estudio y aquí verás tu evolución.', btn('Estudiar ahora', 'data-nav="study"')); return; }
 
   const s = summarize(qs, attempts);
@@ -522,7 +531,6 @@ export async function stats(root) {
   const streak = streakDays(attempts);
   const cats = Object.entries(s.byCategory).sort((a, b) => (a[1].rate ?? 101) - (b[1].rate ?? 101));
   const worst = cats.filter(([, c]) => c.rate !== null && c.rate < 70);
-  const gen = attempts.filter(a=>a.scope==='general'), spec=attempts.filter(a=>a.scope==='specific');
   const rateOf = a => a.length ? Math.round(100*a.filter(x=>x.correct).length/a.length) : 0;
   const exams = sessions.filter(x=>x.mode==='exam').sort((a,b)=>b.at-a.at).slice(0,10);
   const mistakeCount = qs.filter(q=>(q.mistakeDebt??0)>0).length;
@@ -538,8 +546,8 @@ export async function stats(root) {
     topicGroups.get(topic).push(row);
   });
   const topicsForScope = scope => [...topicGroups.entries()].filter(([,rows]) => rows[0][1].scope === scope).map(([topic]) => topic).sort((a,b) => a.localeCompare(b, 'es'));
-  const progressPrefs = await db.getMeta('progressPrefs', { scope:'general', topic:'' });
-  let progressScope = ['general','specific'].includes(progressPrefs.scope) ? progressPrefs.scope : 'general';
+  const progressPrefs = await packs.getPref('progressPrefs', { scope:'', topic:'' });
+  let progressScope = packs.blocks().some(b => b.id === progressPrefs.scope) ? progressPrefs.scope : packs.blocks()[0].id;
   let progressTopics = topicsForScope(progressScope);
   let progressTopic = progressTopics.includes(progressPrefs.topic) ? progressPrefs.topic : progressTopics[0];
   const topicPanel = topic => {
@@ -576,8 +584,7 @@ export async function stats(root) {
         ${stat(sessions.length, 'Sesiones', 'brand'.replace('brand', 'slate'))}
       </div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div class="bg-blue-50 border border-blue-200 rounded-xl p-3 text-center"><div class="text-2xl">📘</div><div class="text-2xl md:text-3xl font-black text-blue-700">${rateOf(gen)}%</div><div class="text-[10px] font-bold uppercase text-blue-700">Bloque General</div></div>
-        <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-center"><div class="text-2xl">🛠️</div><div class="text-2xl md:text-3xl font-black text-emerald-700">${rateOf(spec)}%</div><div class="text-[10px] font-bold uppercase text-emerald-700">Bloque Específico</div></div>
+        ${manyBlocks() ? packs.blocks().map(b => stat(`${rateOf(attempts.filter(a => a.scope === b.id))}%`, `${b.icon} ${b.name}`, b.color)).join('') : ''}
         ${stat(mistakeCount,'Fallos pendientes','rose')}${stat(`${avgSeconds}s`,'Tiempo/pregunta','slate')}
       </div>
 
@@ -594,7 +601,7 @@ export async function stats(root) {
 
       ${card(`<h3 class="font-extrabold mb-1">Progreso por tema</h3><p class="text-xs text-slate-500 mb-4">Selecciona un tema y amplíalo para consultar el progreso de sus subtemas.</p>
         <div class="grid md:grid-cols-2 gap-3 mb-4">
-          <label class="text-xs font-bold text-slate-600">Bloque<select id="progressScope" class="block w-full mt-1.5 border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white font-semibold"><option value="general" ${progressScope==='general'?'selected':''}>📘 General</option><option value="specific" ${progressScope==='specific'?'selected':''}>🛠️ Específico</option></select></label>
+          <label ${manyBlocks() ? '' : 'hidden'} class="text-xs font-bold text-slate-600">Bloque<select id="progressScope" class="block w-full mt-1.5 border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white font-semibold">${blockOptions(progressScope)}</select></label>
           <label class="text-xs font-bold text-slate-600">Tema<select id="progressTopic" class="block w-full mt-1.5 border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white font-semibold">${progressTopics.map(topic => `<option value="${esc(topic)}" ${topic===progressTopic?'selected':''}>${topicVisual(topic)[0]} ${esc(topic)}</option>`).join('')}</select></label>
         </div>
         <div id="progressTopicPanel">${topicPanel(progressTopic)}</div>`)}
@@ -604,12 +611,12 @@ export async function stats(root) {
         ${masteryBars(s)}
         <p class="text-xs text-slate-400 mt-3">Una pregunta se considera <b>dominada</b> tras 3 aciertos seguidos con ≥80% de acierto histórico.</p>`)}
       ${byType.length?card(`<h3 class="font-extrabold mb-4">Rendimiento por tipo de pregunta</h3><div class="space-y-3">${byType.map(([name,x])=>{const r=Math.round(100*x.correct/x.total);return `<div><div class="flex justify-between text-xs font-bold mb-1"><span>${esc(name)}</span><span>${r}% · ${x.total}</span></div>${bar(r,r>=80?'emerald':r>=60?'amber':'rose')}</div>`;}).join('')}</div>`):''}
-      ${exams.length?card(`<h3 class="font-extrabold mb-1">Últimos simulacros</h3><p class="text-xs text-slate-500 mb-4">Puntuación: aciertos − fallos/3. Las respuestas en blanco no penalizan.</p><div class="space-y-2">${exams.map(x=>{const incorrect=x.incorrect??Math.max(0,(x.answered??x.total)-x.correct);const grade=x.grade??Math.max(0,(x.correct-incorrect/3)*10/x.total);return `<div class="flex justify-between border-b pb-2 text-sm"><span>${new Date(x.at).toLocaleDateString('es')} · ${x.examType||'simulacro'}</span><b>${grade.toFixed(2)}/10 · ${x.correct}✓ ${incorrect}✕</b></div>`;}).join('')}</div>`):''}
+      ${exams.length?card(`<h3 class="font-extrabold mb-1">Últimos simulacros</h3><p class="text-xs text-slate-500 mb-4">Las respuestas en blanco no penalizan.</p><div class="space-y-2">${exams.map(x=>{const incorrect=x.incorrect??Math.max(0,(x.answered??x.total)-x.correct);const grade=x.grade??Math.max(0,(x.correct-incorrect/3)*10/x.total);return `<div class="flex justify-between border-b pb-2 text-sm"><span>${new Date(x.at).toLocaleDateString('es')} · ${esc(x.examType||'simulacro')}</span><b>${grade.toFixed(2)}/10 · ${x.correct}✓ ${incorrect}✕</b></div>`;}).join('')}</div>`):''}
     </div>`;
   const progressScopeEl = root.querySelector('#progressScope');
   const progressTopicEl = root.querySelector('#progressTopic');
   const progressPanelEl = root.querySelector('#progressTopicPanel');
-  const saveProgressPrefs = () => db.setMeta('progressPrefs', { scope:progressScope, topic:progressTopic });
+  const saveProgressPrefs = () => packs.setPref('progressPrefs', { scope:progressScope, topic:progressTopic });
   const renderProgressTopic = () => { progressPanelEl.innerHTML = topicPanel(progressTopic); saveProgressPrefs(); };
   progressScopeEl.onchange = () => {
     progressScope = progressScopeEl.value;
@@ -696,7 +703,7 @@ export async function prompt(root) {
   };
   root.querySelectorAll('input,select,textarea').forEach(i => i.oninput = update);
   $('[data-copy]').onclick = () => copy(buildPrompt(read()));
-  $('[data-dl]').onclick = () => download('prompt-quizadif.txt', buildPrompt(read()), 'text/plain');
+  $('[data-dl]').onclick = () => download('prompt-quiz.txt', buildPrompt(read()), 'text/plain');
   update();
 }
 
@@ -754,7 +761,15 @@ export async function help(root) {
       </div>
 
       ${section('🎓', 'En una frase', `
-        <p>QuizAdif es una app para <b>preparar exámenes tipo test de ADIF</b>. Incluye un banco clasificado, simulacros, explicación de fallos y repaso inteligente.</p>`)}
+        <p>QuizMaster es una app para <b>preparar exámenes tipo test de cualquier disciplina</b>. Incluye bancos clasificados, simulacros, explicación de fallos y repaso inteligente.</p>`)}
+
+      ${section('📚', 'Disciplinas y contraseñas', `
+        <p>Cada disciplina es un paquete de preguntas independiente, con su propio progreso. Pulsa el nombre de la disciplina (arriba) para cambiar de una a otra.</p>
+        <ul class="list-disc ml-5 mt-2 space-y-1">
+          <li>La <b>contraseña</b> se pide una sola vez por dispositivo. La primera vez hace falta conexión; después funciona sin internet.</li>
+          <li>Si te piden de nuevo la contraseña, es que ha cambiado: solicita la nueva. <b>Tu progreso se conserva.</b></li>
+          <li>En <b>Mis preguntas</b> puedes crear o importar las tuyas sin contraseña.</li>
+        </ul>`)}
 
       ${section('🧠', 'El truco: la repetición espaciada', `
         <p>Nuestro cerebro olvida rápido lo que solo lee una vez. La ciencia dice que lo mejor es <b>repasar justo antes de olvidarlo</b>.</p>
@@ -766,13 +781,13 @@ export async function help(root) {
         </ul>
         <p class="mt-2">Por eso, cuando aciertas, te pregunta si dudaste o lo tenías claro: esa respuesta afina el calendario. Sé sincero contigo mismo, es lo que hace que funcione.</p>`)}
 
-      ${section('🗂️', 'Las cinco pantallas', `
+      ${section('🗂️', 'Las pantallas', `
         <dl class="space-y-3">
           <div><dt class="font-bold">Inicio</dt><dd class="text-slate-600">Tu resumen del día: qué toca repasar y accesos rápidos.</dd></div>
           <div><dt class="font-bold">Estudiar</dt><dd class="text-slate-600">Eliges categoría, cuántas preguntas y el modo:
             <ul class="list-disc ml-5 mt-1">
               <li><b>Práctica</b>: te corrige al instante y te explica. Para aprender.</li>
-              <li><b>Examen</b>: no te dice nada hasta el final. La nota se calcula como aciertos − fallos/3; las respuestas en blanco no penalizan.</li>
+              <li><b>Examen</b>: no te dice nada hasta el final. Cada disciplina define cuánto restan los fallos; las respuestas en blanco no penalizan.</li>
               <li><b>Repaso inteligente</b>: solo lo que hoy toca según tu memoria.</li>
               <li><b>Puntos débiles</b>: solo lo que sueles fallar.</li>
             </ul>
@@ -797,7 +812,7 @@ export async function help(root) {
         <p class="mt-2">Consecuencias prácticas:</p>
         <ul class="list-disc ml-5 mt-1 space-y-1">
           <li>Todo funciona <b>sin internet</b>.</li>
-          <li>El progreso <b>no viaja solo</b> de tu móvil al ordenador. Para pasarlo: <b>Banco → Exportar → Copia completa</b> y luego importa ese archivo en el otro dispositivo.</li>
+          <li>El progreso <b>no viaja solo</b> de tu móvil al ordenador. Para pasarlo: <b>Banco → Exportar → Copia de progreso</b>, desbloquea la misma disciplina en el otro dispositivo e importa allí el archivo. Se hace una copia por disciplina.</li>
           <li>Si borras los datos de navegación o desinstalas, se pierden. <b>Exporta de vez en cuando.</b></li>
         </ul>
         ${mb ? `<p class="mt-3 text-xs text-slate-400">Ahora mismo ocupas <b>${mb} MB</b> de ${(u.quota / 1073741824).toFixed(1)} GB disponibles.</p>` : ''}`)}

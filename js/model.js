@@ -4,7 +4,7 @@ export const DAY = 86400000;
 
 /**
  * Pregunta canónica:
- * { id, scope, topic, category, subtopic, documentId, section, page,
+ * { id, packId, scope, topic, category, subtopic, documentId, section, page,
  *   enunciado, options[], correctIndex, feedback, difficulty, tags[],
  *   source, createdAt, srs:{ ease, interval, reps, lapses, dueAt, lastAt }, hist:{ seen, correct, incorrect, streak } }
  */
@@ -39,7 +39,7 @@ export function normalizeQuestion(raw) {
     options,
     correctIndex,
     feedback: String(raw.feedback ?? raw.explicacion ?? raw.explanation ?? '').trim(),
-    scope: ['general', 'specific'].includes(raw.scope) ? raw.scope : 'general',
+    scope: String(raw.scope ?? raw.bloque ?? 'general').trim() || 'general',
     topic: String(raw.topic ?? raw.tema ?? raw.category ?? 'General').trim() || 'General',
     category: String(raw.category ?? raw.categoria ?? raw.tema ?? 'General').trim() || 'General',
     questionType: String(raw.questionType ?? raw.tipoPregunta ?? 'Selección conceptual').trim() || 'Selección conceptual',
@@ -51,6 +51,7 @@ export function normalizeQuestion(raw) {
     sourceQuote: String(raw.sourceQuote ?? '').trim(),
     status: ['draft', 'reviewed', 'verified'].includes(raw.status) ? raw.status : 'draft',
     bundled: Boolean(raw.bundled),
+    fixedOrder: Boolean(raw.fixedOrder), // las opciones se citan entre sí («A y B son correctas»): no barajar
     difficulty: clamp(Number(raw.difficulty ?? raw.dificultad ?? 2), 1, 3),
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
     source: String(raw.source ?? raw.fuente ?? '').trim(),
@@ -69,6 +70,12 @@ export const blankQuestion = () => ({
   difficulty: 2, tags: [], source: '', bookmarked: false, mistakeDebt: 0,
   createdAt: Date.now(), srs: newSrs(), hist: newHist(),
 });
+
+export const resetProgress = (q) => ({ ...q, srs: newSrs(), hist: newHist(), mistakeDebt: 0, bookmarked: false });
+
+/** Deja solo el progreso de una pregunta (paquete bloqueado): sin enunciado, opciones ni respuesta. */
+export const toStub = ({ id, packId, bundled, srs, hist, bookmarked, mistakeDebt, createdAt }) =>
+  ({ id, packId, bundled, srs, hist, bookmarked, mistakeDebt, createdAt });
 
 /** Clave de deduplicación: enunciado normalizado. */
 export const dedupeKey = (q) =>

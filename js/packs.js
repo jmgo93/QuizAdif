@@ -1,0 +1,143 @@
+// Disciplinas (paquetes): catálogo, desbloqueo con contraseña, actualización y paquete activo.
+import * as db from './db.js';
+import { normalizeQuestion, extractQuestions, toStub } from './model.js';
+import { isSealed, openPack, unlockKey } from './pack-crypto.js';
+import { setTopicVisuals } from './visuals.js';
+
+export const PERSONAL = {
+  id: 'personal', source: 'personal', name: 'Mis preguntas', icon: '✍️', locked: false,
+  description: 'Tus propias preguntas: créalas a mano, impórtalas o genéralas con IA.',
+};
+const DEFAULT_BLOCKS = [{ id: 'general', name: 'General', icon: '📘' }];
+const BLOCK_COLORS = ['blue', 'emerald', 'amber', 'rose', 'indigo'];
+
+let current = null;
+export const active = () => current;
+
+export const blocks = () => (current?.blocks?.length ? current.blocks : DEFAULT_BLOCKS)
+  .map((b, i) => ({ icon: '📘', ...b, color: BLOCK_COLORS[i % BLOCK_COLORS.length] }));
+export const blockOf = (id) => blocks().find(b => b.id === id) ?? { id, name: id || 'General', icon: '📘', color: 'slate' };
+export const exams = () => current?.exams?.length ? current.exams : [{ id: 'simulacro', name: 'Simulacro', icon: '🏁', size: 20, penalty: 3 }];
+
+const meta = (k) => `${k}:${current?.id}`;
+export const getPref = (k, fallback) => db.getMeta(meta(k), fallback);
+export const setPref = (k, v) => db.setMeta(meta(k), v);
+
+export const questions = () => db.getAllBy('questions', 'packId', current.id);
+export const attempts = () => db.getAllBy('attempts', 'packId', current.id);
+export const sessions = () => db.getAllBy('sessions', 'packId', current.id);
+
+// ---- Catálogo -----------------------------------------------------------------
+export async function catalog() {
+  try {
+    const r = await fetch('./packs/index.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error(`Catálogo no disponible (${r.status})`);
+    const { packs } = await r.json();
+    await db.setMeta('catalog', packs);
+    return packs;
+  } catch (e) { console.warn(e); return db.getMeta('catalog', []); }
+}
+
+/** Todas las disciplinas que se muestran: las del catálogo, las cargadas desde archivo y la personal. */
+export async function list(entries) {
+  const installed = new Map((await db.getAll('packs')).map(p => [p.id, p]));
+  const out = (entries ?? await catalog()).map(e => ({ ...e, ...(installed.get(e.id) ?? { locked: true }), count: e.count, disclaimer: e.disclaimer, source: 'catalog' }));
+  const listed = new Set(out.map(p => p.id));
+  for (const p of installed.values()) if (!listed.has(p.id)) out.push(p);
+  return [...out, { ...PERSONAL, count: await db.countBy('questions', 'packId', 'personal') }];
+}
+
+async function fetchSealed(entry) {
+  const r = await fetch(`./packs/${entry.file}`, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`No se pudo descargar «${entry.name}» (${r.status})`);
+  return r.json();
+}
+
+// ---- Instalación ----------------------------------------------------------------
+async function install(record, payload) {
+  // Los ids se aíslan por paquete; ADIF conserva los históricos para no perder progreso.
+  const qid = (id) => (record.source === 'catalog' && payload.legacyIds ? id : `${record.id}:${id}`);
+  const items = extractQuestions(payload).map((q, i) => normalizeQuestion({ ...q, id: qid(q.id ?? `n${i}`), srs: undefined, hist: undefined, bundled: true }))
+    .filter(Boolean).map(q => ({ ...q, packId: record.id }));
+  if (!items.length) throw new Error('El paquete no contiene preguntas válidas');
+  await db.replacePackQuestions(record.id, items);
+  const { questions: _q, preguntas: _p, items: _i, id: _id, ...info } = payload;
+  const saved = { ...info, ...record, name: info.name ?? record.name, icon: info.icon ?? record.icon ?? '📚',
+    description: info.description ?? record.description ?? '', count: items.length, locked: false };
+  await db.put('packs', saved);
+  if (current?.id === saved.id) use(saved);
+  return saved;
+}
+
+/** Desbloquea con contraseña. Devuelve null si no es correcta. */
+export async function unlock(pack, password) {
+  const sealed = pack.source === 'catalog' ? await fetchSealed(pack) : pack.sealed;
+  const key = await unlockKey(sealed, password);
+  const payload = key && await openPack(sealed, key);
+  if (!payload) return null;
+  const { sealed: _s, key: _k, locked: _l, count: _c, ...base } = pack;
+  return install({ ...base, version: sealed.version, key, ...(pack.source === 'file' ? { sealed } : {}) }, payload);
+}
+
+/** Bloquea: olvida la clave y borra del dispositivo el texto de las preguntas, no el progreso. */
+export async function lock(id) {
+  const rec = await db.get('packs', id);
+  if (!rec) return;
+  const { key, version, ...rest } = rec;
+  await db.put('packs', { ...rest, locked: true });
+  await db.stubPack(id, toStub);
+  if (current?.id === id) { current = null; setTopicVisuals({}); await db.setMeta('activePack', null); }
+}
+
+/** Descarga las versiones nuevas de lo ya desbloqueado. Sin conexión no cambia nada. */
+export async function refresh(entries) {
+  const relocked = [];
+  for (const entry of entries) {
+    const rec = await db.get('packs', entry.id);
+    if (!rec || rec.locked || rec.version === entry.version) continue;
+    try {
+      const sealed = await fetchSealed(entry);
+      if (sealed.version === rec.version) continue;
+      const payload = await openPack(sealed, rec.key);
+      if (payload) await install({ id: rec.id, source: 'catalog', file: entry.file, version: sealed.version, key: rec.key }, payload);
+      else { await lock(entry.id); relocked.push(entry.name); } // contraseña revocada
+    } catch (e) { console.warn(`No se pudo actualizar ${entry.id}`, e); }
+  }
+  return relocked;
+}
+
+/** Carga un paquete desde archivo: cifrado (queda bloqueado hasta poner la contraseña) o en claro. */
+export async function addFromFile(data, fileName = 'paquete') {
+  const sealed = isSealed(data);
+  if (!sealed && data?.format) throw new Error('Este archivo no es un paquete de disciplina');
+  const name = String(data?.name || fileName.replace(/(\.pack)?\.json$/i, ''));
+  const slug = String(data?.id || name).toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'paquete';
+  const base = { id: `archivo-${slug}`, source: 'file', name, icon: data.icon ?? '📚', description: data.description ?? '', disclaimer: data.disclaimer ?? '' };
+  if (!sealed) return install(base, data);
+  const old = await db.get('packs', base.id);
+  if (old && !old.locked) await lock(base.id);
+  const rec = { ...base, sealed: data, count: data.count, locked: true };
+  await db.put('packs', rec);
+  return rec;
+}
+
+export async function remove(id) {
+  await db.deletePack(id);
+  if (current?.id === id) { current = null; await db.setMeta('activePack', null); }
+}
+
+// ---- Paquete activo --------------------------------------------------------------
+function use(rec) { current = rec; setTopicVisuals(rec.topics); }
+
+export async function activate(id) {
+  const rec = id === 'personal' ? PERSONAL : await db.get('packs', id);
+  if (!rec || rec.locked) return false;
+  use(rec);
+  await db.setMeta('activePack', id);
+  return true;
+}
+
+export async function restoreActive() {
+  const id = await db.getMeta('activePack');
+  return id ? activate(id) : false;
+}

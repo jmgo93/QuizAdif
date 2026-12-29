@@ -1,0 +1,14 @@
+{
+  "packs": [
+    {
+      "id": "adif",
+      "file": "adif.pack.json",
+      "version": "e708fa38a3952e1f",
+      "name": "ADIF",
+      "icon": "🚆",
+      "description": "Preparación de exámenes de ADIF: temario general y específico.",
+      "disclaimer": "No es una publicación oficial de Adif, no está afiliada ni respaldada por Adif y no sustituye las bases de una convocatoria, la normativa vigente, la formación oficial ni los documentos originales.",
+      "count": 2848
+    }
+  ]
+}

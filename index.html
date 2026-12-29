@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#312e81">
-<meta name="description" content="QuizAdif — Preparación de exámenes ADIF con práctica, simulacros y repaso inteligente.">
-<title>QuizAdif</title>
+<meta name="description" content="QuizMaster — Prepara exámenes tipo test de distintas disciplinas con práctica, simulacros y repaso inteligente.">
+<title>QuizMaster</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
@@ -28,6 +28,7 @@ tailwind.config = { theme: { extend: { colors: { brand: { 50:'#eef2ff',100:'#e0e
   dialog::backdrop{background:rgba(15,23,42,.65);backdrop-filter:blur(3px)}
   .tab-active{ color:#4f46e5; }
   .tab-active svg{ stroke:#4f46e5 }
+  header .tab-active{ color:#c7d2fe }
   textarea,input,select{ font-size:16px } /* evita zoom iOS */
   @media (min-width:768px){ textarea,input,select{font-size:inherit} }
 </style>
@@ -38,12 +39,13 @@ tailwind.config = { theme: { extend: { colors: { brand: { 50:'#eef2ff',100:'#e0e
   <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
     <button data-nav="home" class="font-extrabold tracking-tight flex items-center gap-2 text-lg">
       <svg class="w-6 h-6 text-indigo-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.25v13M12 6.25A6.5 6.5 0 003 6.25v13a6.5 6.5 0 019 0 6.5 6.5 0 019 0v-13a6.5 6.5 0 00-9 0z"/></svg>
-      Quiz<span class="text-indigo-300">Adif</span>
+      <span>Quiz<span class="text-indigo-300">Master</span></span>
     </button>
-    <div class="flex items-center gap-2">
-      <button id="btnFontSize" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg min-w-[64px]" title="Cambiar tamaño de letra" aria-label="Cambiar tamaño de letra">A 100%</button>
-      <button id="btnInstall" hidden class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg">⤓ Instalar</button>
-      <span id="syncDot" class="text-[10px] text-indigo-300 font-semibold"></span>
+    <div class="flex items-center gap-2 min-w-0">
+      <button data-nav="packs" id="packLabel" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg truncate max-w-[7rem] md:max-w-xs" title="Cambiar de disciplina">📚 Disciplinas</button>
+      <button id="btnFontSize" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-2 md:px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0" title="Cambiar tamaño de letra" aria-label="Cambiar tamaño de letra">A 100%</button>
+      <button id="btnInstall" hidden aria-label="Instalar la app" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0">⤓<span class="hidden md:inline"> Instalar</span></button>
+      <span id="syncDot" class="hidden md:inline text-[10px] text-indigo-300 font-semibold"></span>
     </div>
   </div>
   <nav class="hidden md:block border-t border-white/10">
@@ -53,6 +55,7 @@ tailwind.config = { theme: { extend: { colors: { brand: { 50:'#eef2ff',100:'#e0e
       <button data-nav="bank" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Banco</button>
       <button data-nav="stats" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Progreso</button>
       <button data-nav="prompt" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Generador IA</button>
+      <button data-nav="packs" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Disciplinas</button>
       <button data-nav="help" class="px-3 py-2.5 hover:bg-white/10 rounded-t">Ayuda</button>
     </div>
   </nav>
@@ -82,28 +85,15 @@ tailwind.config = { theme: { extend: { colors: { brand: { 50:'#eef2ff',100:'#e0e
 <dialog id="legalDialog" class="w-[calc(100%-2rem)] max-w-2xl rounded-2xl p-0 shadow-2xl text-slate-800">
   <div class="p-5 md:p-7 max-h-[85vh] overflow-y-auto">
     <div class="flex justify-between gap-3 items-start mb-4">
-      <div><h2 class="text-xl font-extrabold">Descargo de responsabilidad</h2><p class="text-xs text-slate-500 mt-1">QuizAdif · Herramienta independiente de estudio</p></div>
+      <div><h2 class="text-xl font-extrabold">Descargo de responsabilidad</h2><p class="text-xs text-slate-500 mt-1">QuizMaster · Herramienta independiente de estudio</p></div>
       <button data-legal-close class="w-9 h-9 rounded-lg bg-slate-100" aria-label="Cerrar">✕</button>
     </div>
     <div class="space-y-4 text-sm leading-relaxed">
-      <p>Esta aplicación es una <b>herramienta de ayuda y estudio</b>. No es una publicación oficial de Adif, no está afiliada ni respaldada por Adif y no sustituye las bases de una convocatoria, la normativa vigente, la formación oficial ni los documentos originales.</p>
+      <p>Esta aplicación es una <b>herramienta independiente de ayuda y estudio</b>. No es una publicación oficial de ningún organismo ni sustituye las bases de una convocatoria, la normativa vigente ni los documentos originales.</p>
+      <div id="legalPacks" class="space-y-2"></div>
       <p>Las preguntas y explicaciones pueden contener errores de interpretación, transcripción o actualización. Ante cualquier discrepancia prevalecen siempre la convocatoria, la legislación y la documentación oficial vigente. El usuario debe contrastar el contenido antes de tomar decisiones profesionales o presentarse a un examen.</p>
       <p>© 2026 Juan María Gámez Ortiz. Se permite el uso y la redistribución con atribución visible al autor, sin atribuir carácter oficial a la aplicación.</p>
-      <div><h3 class="font-extrabold mb-2">Bibliografía utilizada</h3><ul class="list-disc pl-5 space-y-1 text-xs text-slate-600">
-        <li>Código Ético y de Conducta de Adif y documentación de su modelo de gestión.</li>
-        <li>Declaración sobre la Red 2025, apartados DRC 1 y 2.</li>
-        <li>II Plan de Igualdad de Adif, excepto el punto 5.</li>
-        <li>Plan Estratégico 2030 de Adif y Adif AV, apartados 1 a 8.</li>
-        <li>P.O.P. 02, Información y Gestión de Riesgos.</li>
-        <li>ADIF-IT-301-001-VIA-22, Inspección Básica de Obras de Tierra de Ferrocarril.</li>
-        <li>ADIF-IT-301-001-VIA-26, Inspección y vigilancia de vía en cabina.</li>
-        <li>ADIF-IT-301-001-VIA-28, Inspección y vigilancia de aparatos de vía.</li>
-        <li>Real Decreto 1627/1997, disposiciones mínimas de seguridad y salud en obras de construcción.</li>
-        <li>Reglamento de Circulación Ferroviaria, Libro 3, capítulo 3.</li>
-        <li>MIN-PE-IV-002, Sustitución y tratamiento de materiales.</li>
-        <li>NAG 2-0-1.0_1E, Designación de vías y componentes de la superestructura.</li>
-        <li>NAR 6/16, Trabajos compatibles con la circulación de trenes y actividades de regulación específica.</li>
-      </ul></div>
+      <div id="legalRefs"></div>
     </div>
     <button data-legal-accept class="mt-6 w-full bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl px-4 py-3">Entendido</button>
   </div>

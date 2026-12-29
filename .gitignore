@@ -1,6 +1,11 @@
 # Documentación fuente local. Puede contener documentos de uso interno.
 Recursos/
 
+# Preguntas en claro y contraseñas: NUNCA se publican (el repositorio es público).
+# Lo que se publica es packs/*.pack.json, que va cifrado. Haz copia de seguridad de fuentes/.
+fuentes/
+A Incluir/
+
 # Archivos locales habituales
 .DS_Store
 Thumbs.db

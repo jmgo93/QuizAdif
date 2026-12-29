@@ -2,11 +2,13 @@
 import * as db from './db.js';
 import * as V from './views.js';
 import { buildQueue, startSession, startExamSession, renderSummary } from './quiz.js';
-import { toast } from './ui.js';
-import { normalizeQuestion } from './model.js';
+import { toast, esc } from './ui.js';
+import * as packs from './packs.js';
+import { packsView } from './views-packs.js';
 
 const root = document.getElementById('app');
-const ROUTES = { home: V.home, study: V.study, bank: V.bank, stats: V.stats, prompt: V.prompt, help: V.help };
+const ROUTES = { home: V.home, study: V.study, bank: V.bank, stats: V.stats, prompt: V.prompt, help: V.help, packs: packsView };
+const FREE_ROUTES = ['packs', 'help', 'prompt']; // no necesitan una disciplina abierta
 
 // Tamaño de letra global, persistente y disponible antes de abrir IndexedDB.
 const FONT_SCALES = [0.9, 1, 1.15, 1.3];
@@ -25,7 +27,14 @@ document.getElementById('btnFontSize').onclick = () => {
 applyFontScale();
 
 const legalDialog = document.getElementById('legalDialog');
-document.querySelectorAll('[data-legal]').forEach(b => b.onclick = () => legalDialog.showModal());
+function fillLegal(entries) {
+  document.getElementById('legalPacks').innerHTML = entries.filter(p => p.disclaimer).map(p => `<p><b>${esc(p.name)}.</b> ${esc(p.disclaimer)}</p>`).join('');
+}
+function fillReferences() {
+  const refs = packs.active()?.references ?? [];
+  document.getElementById('legalRefs').innerHTML = refs.length ? `<h3 class="font-extrabold mb-2">Bibliografía · ${esc(packs.active().name)}</h3><ul class="list-disc pl-5 space-y-1 text-xs text-slate-600">${refs.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : '';
+}
+document.querySelectorAll('[data-legal]').forEach(b => b.onclick = () => { fillReferences(); legalDialog.showModal(); });
 document.querySelectorAll('[data-legal-close]').forEach(b => b.onclick = () => legalDialog.close());
 document.querySelector('[data-legal-accept]').onclick = () => {
   localStorage.setItem('quizadifDisclaimerSeen', '1');
@@ -43,7 +52,7 @@ const ctx = {
     paint(target);
   },
   async launch(cfg) {
-    const questions = await db.getAll('questions');
+    const questions = await packs.questions();
     const queue = buildQueue(questions, cfg);
     if (!queue.length) return toast('No hay preguntas que cumplan ese filtro', 'warn');
     runSession(queue, cfg);
@@ -58,7 +67,7 @@ function runSession(queue, cfg) {
     window.scrollTo(0, 0);
     renderSummary(root, s, {
       onRetryWrong: async (ids) => {
-        const all = await db.getAll('questions');
+        const all = await packs.questions();
         runSession(all.filter(q => ids.includes(q.id)), { ...cfg, mode: 'practice' });
       },
       onHome: () => ctx.go('home'),
@@ -67,10 +76,13 @@ function runSession(queue, cfg) {
 }
 
 async function paint(route) {
+  if (!packs.active() && !FREE_ROUTES.includes(route)) route = 'packs';
+  const p = packs.active();
+  document.getElementById('packLabel').textContent = p ? `${p.icon} ${p.name}` : '📚 Disciplinas';
   markNav(route);
   root.innerHTML = '<div class="text-center py-20 text-slate-300 font-bold">Cargando…</div>';
   try { await ROUTES[route](root, ctx); }
-  catch (e) { console.error(e); root.innerHTML = `<p class="text-rose-600 font-bold p-6">Error: ${e.message}</p>`; }
+  catch (e) { console.error(e); root.innerHTML = `<p class="text-rose-600 font-bold p-6">Error: ${esc(e.message)}</p>`; }
   window.scrollTo(0, 0);
 }
 
@@ -97,34 +109,16 @@ addEventListener('appinstalled', () => toast('App instalada 🎉'));
 
 // --- Bootstrap
 (async () => {
+  document.addEventListener('db-blocked', () => { root.innerHTML = '<p class="text-center py-20 font-bold text-slate-600">Cierra las demás pestañas de la app para terminar la actualización.</p>'; });
   await db.open();
+  // Se actualiza antes de pintar para no mostrar una versión antigua. Sin conexión se usa lo ya guardado.
   try {
-    const bankFiles = [
-      'questions.json', 'editorial-expansion.json',
-      'editorial-code-ethics.json', 'editorial-code-ethics-extra.json',
-      'editorial-drc.json', 'editorial-drc-extra.json',
-      'editorial-equality.json', 'editorial-equality-extra.json',
-      'editorial-pe2030.json', 'editorial-pe2030-extra.json',
-      'editorial-risks.json', 'editorial-risks-extra.json',
-      'editorial-earthworks.json', 'editorial-earthworks-extra.json',
-      'editorial-cab.json', 'editorial-cab-extra.json',
-      'editorial-turnouts.json', 'editorial-turnouts-extra.json',
-      'editorial-construction-safety.json', 'editorial-construction-safety-extra.json',
-      'editorial-railway-works.json', 'editorial-railway-works-extra.json',
-      'editorial-maintenance.json', 'editorial-maintenance-extra.json',
-      'editorial-designation.json', 'editorial-designation-extra.json',
-      'editorial-compatible-works.json', 'editorial-compatible-works-extra.json',
-    ];
-    const bundles = await Promise.all(bankFiles.map(name => `./bank/${name}`).map(url =>
-      fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(`Banco no disponible (${r.status})`); return r.json(); })
-    ));
-    const bankVersion = bundles.map(b => b.version).join('+');
-    const current = await db.getMeta('bankVersion');
-    if (current !== bankVersion) {
-      const questions = bundles.flatMap(b => b.questions).map(q => normalizeQuestion({ ...q, bundled: true })).filter(Boolean);
-      await db.replaceBundledQuestions(questions, bankVersion);
-    }
-  } catch (e) { console.warn('No se pudo actualizar el banco integrado', e); }
+    const entries = await packs.catalog();
+    fillLegal(entries);
+    const relocked = await packs.refresh(entries);
+    if (relocked.length) toast(`La contraseña de ${relocked.join(', ')} ha cambiado`, 'warn');
+  } catch (e) { console.warn('No se pudieron actualizar las disciplinas', e); }
+  await packs.restoreActive();
   if (await db.requestPersistence()) document.getElementById('syncDot').textContent = '● Guardado local';
   if (!localStorage.getItem('quizadifDisclaimerSeen')) legalDialog.showModal();
   paint(ROUTES[currentRoute()] ? currentRoute() : 'home');
